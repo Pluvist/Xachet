@@ -165,10 +165,14 @@ internal fun buildSeedColorScheme(
         nv = TonalRamp((seedHue + blueHue) * 0.5, 0.012)
     } else {
         val primaryChroma = if (isAchromatic) 0.0 else seedChroma.coerceIn(0.11, 0.22)
-        val secondaryChroma = if (isAchromatic) 0.0 else (seedChroma * 0.38).coerceIn(0.045, 0.085)
+        val secondaryChroma = when {
+            isAchromatic -> 0.0
+            !darkTheme -> (seedChroma * 0.50).coerceIn(0.06, 0.115)
+            else -> (seedChroma * 0.38).coerceIn(0.045, 0.085)
+        }
         val tertiaryHue = seedHue + PI / 3.0 // +60° analogous accent for M3 Expressive vibrancy
         val tertiaryChroma = if (isAchromatic) 0.0 else max(0.08, seedChroma * 0.52).coerceAtMost(0.16)
-        val neutralVariantChroma = if (isAchromatic) 0.0 else 0.018
+        val neutralVariantChroma = if (isAchromatic) 0.0 else if (!darkTheme) 0.022 else 0.018
 
         p = TonalRamp(seedHue, primaryChroma)
         s = TonalRamp(seedHue, secondaryChroma)
@@ -179,52 +183,52 @@ internal fun buildSeedColorScheme(
 
     return if (!darkTheme) {
         lightColorScheme(
-            primary = p.tone(if (isLightMix) 48.0 else 40.0),
+            primary = p.tone(if (isLightMix) 48.0 else 32.0),
             onPrimary = p.tone(100.0),
-            primaryContainer = p.tone(if (isLightMix) 94.0 else 90.0),
-            onPrimaryContainer = p.tone(if (isLightMix) 28.0 else 30.0),
-            inversePrimary = p.tone(80.0),
-            secondary = s.tone(if (isLightMix) 48.0 else 40.0),
+            primaryContainer = p.tone(if (isLightMix) 94.0 else 82.0),
+            onPrimaryContainer = p.tone(if (isLightMix) 28.0 else 18.0),
+            inversePrimary = p.tone(if (isLightMix) 80.0 else 72.0),
+            secondary = s.tone(if (isLightMix) 48.0 else 33.0),
             onSecondary = s.tone(100.0),
-            secondaryContainer = s.tone(if (isLightMix) 94.0 else 90.0),
-            onSecondaryContainer = s.tone(if (isLightMix) 28.0 else 30.0),
-            tertiary = t.tone(if (isLightMix) 48.0 else 40.0),
+            secondaryContainer = s.tone(if (isLightMix) 94.0 else 83.0),
+            onSecondaryContainer = s.tone(if (isLightMix) 28.0 else 18.0),
+            tertiary = t.tone(if (isLightMix) 48.0 else 33.0),
             onTertiary = t.tone(100.0),
-            tertiaryContainer = t.tone(if (isLightMix) 94.0 else 90.0),
-            onTertiaryContainer = t.tone(if (isLightMix) 28.0 else 30.0),
-            background = nv.tone(if (isLightMix) 99.0 else 98.0),
+            tertiaryContainer = t.tone(if (isLightMix) 94.0 else 83.0),
+            onTertiaryContainer = t.tone(if (isLightMix) 28.0 else 18.0),
+            background = nv.tone(if (isLightMix) 99.0 else 96.5),
             onBackground = nv.tone(10.0),
-            surface = nv.tone(if (isLightMix) 99.0 else 98.0),
+            surface = nv.tone(if (isLightMix) 99.0 else 96.5),
             onSurface = nv.tone(10.0),
-            surfaceVariant = nv.tone(if (isLightMix) 93.5 else 90.0),
-            onSurfaceVariant = nv.tone(30.0),
-            surfaceTint = p.tone(if (isLightMix) 48.0 else 40.0),
+            surfaceVariant = nv.tone(if (isLightMix) 93.5 else 86.0),
+            onSurfaceVariant = nv.tone(if (isLightMix) 30.0 else 26.0),
+            surfaceTint = p.tone(if (isLightMix) 48.0 else 32.0),
             inverseSurface = nv.tone(20.0),
             inverseOnSurface = nv.tone(95.0),
             error = e.tone(40.0),
             onError = e.tone(100.0),
             errorContainer = e.tone(90.0),
             onErrorContainer = e.tone(30.0),
-            outline = nv.tone(50.0),
-            outlineVariant = nv.tone(80.0),
+            outline = nv.tone(if (isLightMix) 50.0 else 45.0),
+            outlineVariant = nv.tone(if (isLightMix) 80.0 else 74.0),
             scrim = nv.tone(0.0),
-            surfaceBright = nv.tone(if (isLightMix) 99.5 else 98.0),
-            surfaceDim = nv.tone(if (isLightMix) 90.0 else 87.0),
-            surfaceContainerLowest = nv.tone(100.0),
-            surfaceContainerLow = nv.tone(if (isLightMix) 97.5 else 96.0),
-            surfaceContainer = nv.tone(if (isLightMix) 96.0 else 94.0),
-            surfaceContainerHigh = nv.tone(if (isLightMix) 94.5 else 92.0),
-            surfaceContainerHighest = nv.tone(if (isLightMix) 93.0 else 90.0),
-            primaryFixed = p.tone(if (isLightMix) 94.0 else 90.0),
-            primaryFixedDim = p.tone(80.0),
+            surfaceBright = nv.tone(if (isLightMix) 99.5 else 97.5),
+            surfaceDim = nv.tone(if (isLightMix) 90.0 else 84.0),
+            surfaceContainerLowest = nv.tone(if (isLightMix) 100.0 else 99.0),
+            surfaceContainerLow = nv.tone(if (isLightMix) 97.5 else 94.0),
+            surfaceContainer = nv.tone(if (isLightMix) 96.0 else 91.5),
+            surfaceContainerHigh = nv.tone(if (isLightMix) 94.5 else 89.0),
+            surfaceContainerHighest = nv.tone(if (isLightMix) 93.0 else 86.5),
+            primaryFixed = p.tone(if (isLightMix) 94.0 else 82.0),
+            primaryFixedDim = p.tone(if (isLightMix) 80.0 else 72.0),
             onPrimaryFixed = p.tone(10.0),
             onPrimaryFixedVariant = p.tone(30.0),
-            secondaryFixed = s.tone(if (isLightMix) 94.0 else 90.0),
-            secondaryFixedDim = s.tone(80.0),
+            secondaryFixed = s.tone(if (isLightMix) 94.0 else 83.0),
+            secondaryFixedDim = s.tone(if (isLightMix) 80.0 else 73.0),
             onSecondaryFixed = s.tone(10.0),
             onSecondaryFixedVariant = s.tone(30.0),
-            tertiaryFixed = t.tone(if (isLightMix) 94.0 else 90.0),
-            tertiaryFixedDim = t.tone(80.0),
+            tertiaryFixed = t.tone(if (isLightMix) 94.0 else 83.0),
+            tertiaryFixedDim = t.tone(if (isLightMix) 80.0 else 73.0),
             onTertiaryFixed = t.tone(10.0),
             onTertiaryFixedVariant = t.tone(30.0),
         )

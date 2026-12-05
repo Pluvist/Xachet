@@ -17,8 +17,8 @@ android {
         applicationId = "com.pluvist.xachet"
         minSdk = 33
         targetSdk = 37
-        versionCode = 58
-        versionName = "0.19.82"
+        versionCode = 59
+        versionName = "0.19.83"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

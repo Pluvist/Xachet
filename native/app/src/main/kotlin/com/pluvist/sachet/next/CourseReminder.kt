@@ -124,7 +124,7 @@ object CourseReminder {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_course_live).setColor(0xff3482ff.toInt())
+            .setSmallIcon(R.drawable.ic_course_live).setColor(0xffffffff.toInt())
             .setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentTitle("${remaining}分钟后上课")
             .setContentText(due.joinToString("；") { "${it.lesson.title} · ${format.format(it.lesson.start)} · ${it.lesson.place}" })

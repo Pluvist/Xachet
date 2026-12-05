@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 
 package com.pluvist.sachet.next
 
@@ -15,6 +15,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,9 +34,11 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Weekend
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -382,8 +386,13 @@ private fun CourseStatusPage(
                                 },
                             ),
                             supportingContent = {
+                                val expLabel = if (dated.course.isExperiment) {
+                                    if (dated.course.experimentName.isNotBlank()) "实验 · ${dated.course.experimentName} · " else "实验 · "
+                                } else {
+                                    ""
+                                }
                                 Text(
-                                    "${dated.startTime()}–${dated.endTime()} · ${dated.course.place.ifBlank { "地点待定" }}",
+                                    "$expLabel${dated.startTime()}–${dated.endTime()} · ${dated.course.place.ifBlank { "地点待定" }}",
                                     style = MaterialTheme.typography.bodySmall.tabular(),
                                 )
                             },
@@ -484,7 +493,29 @@ internal fun CourseLessonCenteredCard(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (course.isExperiment) {
+                        AssistChip(
+                            onClick = {},
+                            label = {
+                                Text(
+                                    text = "实验课",
+                                    style = XachetTypeTokens.PillStatus,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Science, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                leadingIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                        )
+                    }
                     AssistChip(
                         onClick = {},
                         label = {
@@ -526,23 +557,31 @@ internal fun CourseLessonCenteredCard(
                 val weeksText = remember(course.weeks) {
                     course.weeks.sorted().joinToString("、").ifBlank { "未指定" }
                 }
+                val infoRows = remember(course) {
+                    buildList {
+                        if (course.isExperiment && course.experimentName.isNotBlank()) {
+                            add(Triple("实验名称", course.experimentName, Icons.Rounded.Science))
+                        }
+                        if (course.isExperiment && course.experimentGroupName.isNotBlank()) {
+                            add(Triple("实验分组", course.experimentGroupName, Icons.Rounded.Groups))
+                        }
+                        add(Triple("地点", course.place.ifBlank { "未填写" }, Icons.Rounded.LocationOn))
+                        add(Triple(if (course.isExperiment) "指导教师" else "教师", course.teacher.ifBlank { "未填写" }, Icons.Rounded.Person))
+                    }
+                }
+                val rowCount = infoRows.size + 1
                 ExpressiveSegmentedGroup {
-                    ExpressiveSegmentedInfoRow(
-                        index = 0,
-                        count = 3,
-                        title = "地点",
-                        value = course.place.ifBlank { "未填写" },
-                        leading = { Icon(Icons.Rounded.LocationOn, contentDescription = null) },
-                    )
-                    ExpressiveSegmentedInfoRow(
-                        index = 1,
-                        count = 3,
-                        title = "教师",
-                        value = course.teacher.ifBlank { "未填写" },
-                        leading = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                    )
+                    infoRows.forEachIndexed { idx, (label, value, icon) ->
+                        ExpressiveSegmentedInfoRow(
+                            index = idx,
+                            count = rowCount,
+                            title = label,
+                            value = value,
+                            leading = { Icon(icon, contentDescription = null) },
+                        )
+                    }
                     SegmentedListItem(
-                        shapes = ListItemDefaults.segmentedShapes(index = 2, count = 3),
+                        shapes = ListItemDefaults.segmentedShapes(index = infoRows.size, count = rowCount),
                         modifier = Modifier.fillMaxWidth(),
                         colors = expressiveSegmentedColors(),
                         leadingContent = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null) },
@@ -675,8 +714,13 @@ private fun CourseDayPage(
                             shapes = ListItemDefaults.segmentedShapes(index = index, count = lessons.size),
                             colors = expressiveSegmentedColors(),
                             supportingContent = {
+                                val expLabel = if (dated.course.isExperiment) {
+                                    if (dated.course.experimentName.isNotBlank()) "实验 · ${dated.course.experimentName} · " else "实验 · "
+                                } else {
+                                    ""
+                                }
                                 Text(
-                                    text = "${dated.startTime()}–${dated.endTime()} · ${dated.course.place.ifBlank { "地点待定" }}",
+                                    text = "$expLabel${dated.startTime()}–${dated.endTime()} · ${dated.course.place.ifBlank { "地点待定" }}",
                                     style = MaterialTheme.typography.bodySmall.tabular(),
                                 )
                             },

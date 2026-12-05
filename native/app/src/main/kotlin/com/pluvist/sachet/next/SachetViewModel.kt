@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.*
 private val coursePublicationSettingKeys=setOf("semesterStartDate","themeMode","isEnableCourseLiveActivity","isEnableCourseReminders")
 
 @Immutable
-data class AppData(val courses:List<Course> = emptyList(),val account:Account=Account(),val loading:Boolean=true,val message:String?=null,val settingsSnapshot:String="{}",val appearanceSnapshot:String="{}",val hasSchedule:Boolean=false,val colors:Map<String,String> = emptyMap(),val reloadRevision:Int=0,val reloadFromClick:Boolean=false,val initialized:Boolean=false)
+data class AppData(val courses:List<Course> = emptyList(),val account:Account=Account(),val loading:Boolean=true,val message:String?=null,val scheduleNotice:String?=null,val scheduleNoticeIsError:Boolean=false,val settingsSnapshot:String="{}",val appearanceSnapshot:String="{}",val hasSchedule:Boolean=false,val colors:Map<String,String> = emptyMap(),val reloadRevision:Int=0,val reloadFromClick:Boolean=false,val initialized:Boolean=false)
 class SachetViewModel(app:Application):AndroidViewModel(app) {
     val repository=AcademicRepository(app)
     internal val focus=FocusTimerController(app,viewModelScope)
@@ -83,14 +83,48 @@ class SachetViewModel(app:Application):AndroidViewModel(app) {
         try{block()}catch(error:CancellationException){throw error}catch(error:Exception){mutable.update{it.copy(loading=false,message=error.message?:"操作失败")}}
     }
     fun dismissMessage(){mutable.update{it.copy(message=null)}}
+    fun dismissScheduleNotice(){mutable.update{it.copy(scheduleNotice=null,scheduleNoticeIsError=false)}}
     fun refresh(fromClick:Boolean=false) = launch {
         if(mutable.value.loading) return@launch
-        mutable.update{it.copy(loading=true,message=null,reloadFromClick=fromClick)}
+        mutable.update{it.copy(loading=true,message=null,scheduleNotice=if(fromClick) null else it.scheduleNotice,scheduleNoticeIsError=if(fromClick) false else it.scheduleNoticeIsError,reloadFromClick=fromClick)}
         try {
-            val courses=repository.refresh()
+            val result=repository.refreshWithResult()
             val account=withContext(Dispatchers.IO){repository.accounts.read()}
-            mutable.update{it.copy(courses=courses,account=account,hasSchedule=true,settingsSnapshot=repository.settings().toString())}
+            val (notice,noticeIsError)=if (fromClick) {
+                when (result.experimentResult) {
+                    ExperimentCourseImportResult.IMPORTED -> "已同步课表（含 ${result.experimentCourseCount} 节实验课）" to false
+                    ExperimentCourseImportResult.EMPTY -> "已同步理论课表，未查询到实验课表" to false
+                    ExperimentCourseImportResult.FAILED -> "已同步理论课表，但实验课表导入失败：${result.experimentError ?: "未知错误"}" to true
+                    ExperimentCourseImportResult.NOT_REQUESTED -> null to false
+                }
+            } else {
+                null to false
+            }
+            mutable.update{it.copy(courses=result.courses,account=account,hasSchedule=true,settingsSnapshot=repository.settings().toString(),scheduleNotice=notice,scheduleNoticeIsError=noticeIsError)}
+        } catch(error:Exception) {
+            if(error is CancellationException) throw error
+            if(fromClick) {
+                mutable.update{it.copy(scheduleNotice=error.message ?: "同步课表失败",scheduleNoticeIsError=true)}
+            }
+            throw error
         }finally{mutable.update{it.copy(loading=false,reloadRevision=it.reloadRevision+1,reloadFromClick=false)}}
+    }
+    suspend fun importFromAcademic(xnm:String,xqm:String,importExperiment:Boolean):ScheduleRefreshResult {
+        repository.setSetting("isImportExperimentCourse",importExperiment)
+        val result=repository.refreshWithResult(xnmOverride=xnm,xqmOverride=xqm,importExperiment=importExperiment)
+        val account=withContext(Dispatchers.IO){repository.accounts.read()}
+        mutable.update {
+            it.copy(
+                courses=result.courses,
+                account=account,
+                hasSchedule=true,
+                settingsSnapshot=repository.settings().toString(),
+                reloadRevision=it.reloadRevision+1,
+                scheduleNotice=null,
+                scheduleNoticeIsError=false,
+            )
+        }
+        return result
     }
     fun login(id:String,password:String,remember:Boolean,onDone:()->Unit) { accountRevision++;launch {
         mutable.update{it.copy(loading=true,message=null)}

@@ -86,4 +86,158 @@ class CourseDataTest {
         assertEquals("自定义实验课", state.current?.title)
         assertEquals(4, CourseReminderPlan.events(liveLessons).size)
     }
+
+    @Test fun experimentServerParserHandlesUpstreamFormatsAndEdgeCases() {
+        val body = """
+            {
+              "items": [
+                {
+                  "kcmc": "焊接工程实验",
+                  "jsxm": "李老师",
+                  "xmmc": "机器人焊接基础",
+                  "syfzmc": "A1组",
+                  "xmz_id": "exp-row-1",
+                  "sksjdd": "星期二 [5-6节 2周,11周] 机械楼101-焊接机器人实验室 ,星期一 [3-8节 11周] 机械楼101-焊接机器人实验室 "
+                },
+                {
+                  "kcmc": "材料加工实验",
+                  "jsxm": null,
+                  "xmmc": "金属备料",
+                  "syfzmc": null,
+                  "sksjdd": "星期一 [3-4节, 7-8节 8周] 焊接楼111-备料室 ,"
+                },
+                {
+                  "kcmc": "基础电工实验",
+                  "jsxm": "张老师",
+                  "xmmc": "仪器认识",
+                  "syfzmc": "第2组",
+                  "sksjdd": "星期天 [1节 1-2周] 实验楼 B201"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = CourseParser.fromExperimentServer(body)
+        assertEquals(5, parsed.size)
+
+        val tue = parsed[0]
+        assertEquals("焊接工程实验", tue.title)
+        assertEquals("李老师", tue.teacher)
+        assertEquals("机械楼101-焊接机器人实验室", tue.place)
+        assertEquals(2, tue.weekday)
+        assertEquals(5, tue.first)
+        assertEquals(6, tue.last)
+        assertEquals(setOf(2, 11), tue.weeks)
+        assertTrue(tue.isExperiment)
+        assertEquals("机器人焊接基础", tue.experimentName)
+        assertEquals("A1组", tue.experimentGroupName)
+
+        val monLong = parsed[1]
+        assertEquals(1, monLong.weekday)
+        assertEquals(3, monLong.first)
+        assertEquals(8, monLong.last)
+        assertEquals(setOf(11), monLong.weeks)
+
+        val splitFirst = parsed[2]
+        val splitSecond = parsed[3]
+        assertEquals("", splitFirst.teacher)
+        assertEquals("", splitFirst.experimentGroupName)
+        assertEquals(1, splitFirst.weekday)
+        assertEquals(3, splitFirst.first)
+        assertEquals(4, splitFirst.last)
+        assertEquals(setOf(8), splitFirst.weeks)
+        assertEquals(7, splitSecond.first)
+        assertEquals(8, splitSecond.last)
+        assertNotEquals(splitFirst.id, splitSecond.id)
+
+        val sunSingle = parsed[4]
+        assertEquals(7, sunSingle.weekday)
+        assertEquals(1, sunSingle.first)
+        assertEquals(1, sunSingle.last)
+        assertEquals("实验楼 B201", sunSingle.place)
+        assertEquals(setOf(1, 2), sunSingle.weeks)
+
+        assertTrue(CourseParser.fromExperimentServer("""{"items":[]}""").isEmpty())
+        assertTrue(CourseParser.fromExperimentServer("""{}""").isEmpty())
+    }
+
+    @Test fun duplicateExperimentEntriesReceiveDistinctIdsAndRejectMalformedInput() {
+        val dupBody = """
+            {
+              "items": [
+                {"kcmc": "实验A", "sksjdd": "星期一 [1-2节 1周] 逸夫楼101"},
+                {"kcmc": "实验A", "sksjdd": "星期一 [1-2节 1周] 逸夫楼101"}
+              ]
+            }
+        """.trimIndent()
+        val dupCourses = CourseParser.fromExperimentServer(dupBody)
+        assertEquals(2, dupCourses.size)
+        assertNotEquals(dupCourses[0].id, dupCourses[1].id)
+
+        val malformed = """
+            {
+              "items": [
+                {"kcmc": "正常实验", "sksjdd": "星期一 [1-2节 1周] 逸夫楼101"},
+                {"kcmc": "异常实验", "sksjdd": "待安排"}
+              ]
+            }
+        """.trimIndent()
+        try {
+            CourseParser.fromExperimentServer(malformed)
+            fail("Expected malformed experiment schedule to throw")
+        } catch (_: IllegalArgumentException) {
+            // Expected: atomic rejection avoids partial experiment data.
+        }
+    }
+
+    @Test fun persistedExperimentCoursesRoundTripAndDriveScheduleClockAndTimeline() {
+        val expBody = """
+            {
+              "items": [
+                {
+                  "kcmc": "数字电路实验",
+                  "jsxm": "赵老师",
+                  "xmmc": "触发器测试",
+                  "syfzmc": "二班一组",
+                  "sksjdd": "星期一 [3-4节 1周] 信息科技大楼402"
+                }
+              ]
+            }
+        """.trimIndent()
+        val expCourses = CourseParser.fromExperimentServer(expBody)
+        val combinedJson = org.json.JSONObject("""{"kbList":[{"jxb_id":"th-1","kcmc":"数字电路","cdmc":"一教101","xm":"钱老师","xqj":"2","jc":"1-2节","zcd":"1周"}]}""")
+            .put(CourseParser.EXPERIMENT_COURSES_KEY, CourseParser.serializeExperimentCourses(expCourses))
+            .toString()
+
+        val restored = CourseParser.fromServer(combinedJson)
+        assertEquals(2, restored.size)
+        assertFalse(restored[0].isExperiment)
+        val restoredExp = restored[1]
+        assertTrue(restoredExp.isExperiment)
+        assertEquals("触发器测试", restoredExp.experimentName)
+        assertEquals("二班一组", restoredExp.experimentGroupName)
+        assertTrue(restoredExp.staggered)
+
+        val status = CourseClock.status(restored, semester, now("10:45:00"), zone)
+        assertEquals("数字电路实验", status.current?.course?.title)
+        assertTrue(status.current?.course?.isExperiment == true)
+
+        val index = WeekCourseIndex(restored)
+        assertEquals(listOf("数字电路实验"), index[1].days[0].map { it.course.title })
+
+        val remaining = CourseClock.remainingTerm(listOf(restoredExp), semester, semester, zone)
+        val liveLessons = remaining.map {
+            LiveLesson(it.course.title, it.course.place, it.start.toEpochMilli(), it.end.toEpochMilli(), it.section, it.course.id)
+        }
+        assertEquals(2, CourseReminderPlan.events(liveLessons).size)
+
+        // Upstream Sachet v0.12.0 legacy array JSON compatibility
+        val legacyJson = """[[{"item":1,"title":"旧版实验","instructor":"陈老师","place":"南山实验室","length":2,"weeks":[2],"isExperimentCourse":true,"experimentName":"实验一","experimentGroupName":"甲组"}],[]]"""
+        val legacy = CourseParser.fromLegacy(legacyJson)
+        assertEquals(1, legacy.size)
+        assertTrue(legacy[0].isExperiment)
+        assertEquals("实验一", legacy[0].experimentName)
+        assertEquals("甲组", legacy[0].experimentGroupName)
+        assertEquals(3, legacy[0].first)
+        assertEquals(4, legacy[0].last)
+    }
 }

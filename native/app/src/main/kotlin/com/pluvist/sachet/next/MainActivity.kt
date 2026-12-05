@@ -286,6 +286,9 @@ private val DetailStackSaver: Saver<List<DetailRoute>, ArrayList<String>> = Save
                         put("last", route.course.last)
                         put("weeks", JSONArray(route.course.weeks.sorted()))
                         put("routine", route.course.routine)
+                        put("isExperiment", route.course.isExperiment)
+                        put("experimentName", route.course.experimentName)
+                        put("experimentGroupName", route.course.experimentGroupName)
                     }.toString()
 
                     is DetailRoute.Query -> "query|${route.featureKey}"
@@ -330,6 +333,9 @@ private val DetailStackSaver: Saver<List<DetailRoute>, ArrayList<String>> = Save
                             last = obj.getInt("last"),
                             weeks = weeks,
                             routine = obj.optString("routine", "auto"),
+                            isExperiment = obj.optBoolean("isExperiment", false),
+                            experimentName = obj.optString("experimentName", ""),
+                            experimentGroupName = obj.optString("experimentGroupName", ""),
                         ),
                     )
                 }.getOrNull()
@@ -1180,6 +1186,7 @@ private fun PrimaryTabScreen(
             semester = semester,
             status = status,
             appearanceSnapshot = data.appearanceSnapshot,
+            settingsSnapshot = data.settingsSnapshot,
             colors = data.colors,
             uiScalePercent = remember(data.settingsSnapshot) {
                 resolveXachetUiScalePercent(
@@ -1198,6 +1205,9 @@ private fun PrimaryTabScreen(
             onScaleCommit = { vm.setCardHeight(it) },
             onRefresh = { vm.refresh(fromClick = true) },
             onAddCustomCourse = { course -> vm.saveCustomCourse(course) },
+            syncNotice = data.scheduleNotice,
+            syncNoticeIsError = data.scheduleNoticeIsError,
+            onDismissSyncNotice = vm::dismissScheduleNotice,
         )
 
         "tomato" -> {

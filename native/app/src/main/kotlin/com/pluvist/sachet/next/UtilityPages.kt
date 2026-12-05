@@ -18,6 +18,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,13 +54,17 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -66,6 +73,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
@@ -73,6 +81,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedListItem
@@ -121,6 +130,7 @@ internal fun SettingsPage(
     val settings = remember { vm.repository.settings() }
 
     var semester by remember { mutableStateOf(settings.optString("semesterStartDate").take(10)) }
+    var importExperiment by remember { mutableStateOf(settings.optBoolean("isImportExperimentCourse", true)) }
     var live by remember { mutableStateOf(settings.optBoolean("isEnableCourseLiveActivity", true)) }
     var reminders by remember { mutableStateOf(settings.optBoolean("isEnableCourseReminders", true)) }
     var theme by remember { mutableIntStateOf(settings.optInt("themeMode")) }
@@ -133,13 +143,49 @@ internal fun SettingsPage(
     }
     var useDynamicColor by remember { mutableStateOf(settings.optBoolean("useDynamicColor", false)) }
     var uiScalePercent by remember { mutableIntStateOf(resolveXachetUiScalePercent(settings)) }
+    var bgConfig by remember { mutableStateOf(ScheduleBgConfig.fromSettingsJson(settings)) }
+    var editorSource by remember { mutableStateOf<Pair<Bitmap, Boolean>?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val decoded = withContext(Dispatchers.IO) {
+                    ScheduleGrayscaleProcessor.decodeUriDownsampled(context, uri)
+                }
+                if (decoded != null) {
+                    editorSource = decoded to true
+                } else {
+                    error = "无法读取所选图片，请尝试其他图片"
+                }
+            }
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) {
         scope.launch { BackgroundSetupSettings.refreshCourses(context) }
+    }
+
+    editorSource?.let { (bitmap, isNewUpload) ->
+        ScheduleBackgroundMakerDialog(
+            sourceBitmap = bitmap,
+            sourceIsNewUpload = isNewUpload,
+            initialConfig = bgConfig,
+            onPickAnotherImage = { imagePicker.launch("image/*") },
+            onDismiss = { editorSource = null },
+            onApplied = { updated ->
+                bgConfig = updated
+                editorSource = null
+                scope.launch {
+                    vm.saveSettings(updated.toSettingsMap(updated.version))
+                }
+            },
+        )
     }
 
     if (showDatePicker) {
@@ -202,6 +248,17 @@ internal fun SettingsPage(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
             )
+            ExpressiveSegmentedGroup {
+                ExpressiveSwitchRow(
+                    index = 0,
+                    count = 1,
+                    title = "同步时同时导入实验课表",
+                    subtitle = "从教务系统拉取实验课表（不含大物实验）",
+                    checked = importExperiment,
+                    onCheckedChange = { importExperiment = it },
+                    leading = { Icon(Icons.Rounded.Science, contentDescription = null) },
+                )
+            }
 
             ExpressiveSectionHeader("通知与实时状态")
             ExpressiveSegmentedGroup {
@@ -405,6 +462,166 @@ internal fun SettingsPage(
                             uiScalePercent = XachetUiScalePresets.getOrElse(index) { DEFAULT_UI_SCALE_PERCENT }
                         },
                     )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Image,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text("课程表背景", style = MaterialTheme.typography.titleSmallEmphasized)
+                    }
+                    Text(
+                        text = "上传图片制作三阶灰度背景（背景色 - 视图栏底色 - 视图栏激活色）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    val darkBgArgb = MaterialTheme.colorScheme.surface.toArgb()
+                    val midBgArgb = MaterialTheme.colorScheme.secondaryContainer.toArgb()
+                    val lightBgArgb = MaterialTheme.colorScheme.secondary.toArgb()
+                    val bgPreviewThumb by produceState<Bitmap?>(
+                        initialValue = null,
+                        bgConfig.enabled,
+                        bgConfig.version,
+                        darkBgArgb,
+                        midBgArgb,
+                        lightBgArgb,
+                    ) {
+                        value = if (bgConfig.enabled) {
+                            withContext(Dispatchers.IO) {
+                                ScheduleGrayscaleProcessor.loadMaskBitmap(context)?.let { raw ->
+                                    ScheduleGrayscaleProcessor.colorizeThreeToneMask(
+                                        mask = raw,
+                                        darkColorArgb = darkBgArgb,
+                                        midColorArgb = midBgArgb,
+                                        lightColorArgb = lightBgArgb,
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                    }
+
+                    if (bgConfig.enabled && bgPreviewThumb != null) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 44.dp, height = 68.dp)
+                                        .clip(MaterialTheme.shapes.medium)
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium),
+                                ) {
+                                    bgPreviewThumb?.let { bmp ->
+                                        Image(
+                                            bitmap = remember(bmp) { bmp.asImageBitmap() },
+                                            contentDescription = "当前课表灰度背景缩略图",
+                                            contentScale = ContentScale.FillBounds,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = "已启用自定义三阶灰度背景",
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            if (bgConfig.outlineEnabled) {
+                                                append("勾线(${formatSignedPercent(bgConfig.outline)}) · ")
+                                            }
+                                            append("亮度 ${formatSignedPercent(bgConfig.brightness)}")
+                                            append(" · 对比 ${formatSignedPercent(bgConfig.contrast)}")
+                                            append(" · 锐化 ${(bgConfig.sharpen * 100f).toInt()}%")
+                                            append(" · 容差 ${formatSignedPercent(bgConfig.tolerance)}")
+                                            if (bgConfig.thresholdLow != 0f || bgConfig.thresholdHigh != 0f) {
+                                                append(" · 阈值 ${formatSignedPercent(bgConfig.thresholdLow)}/${formatSignedPercent(bgConfig.thresholdHigh)}")
+                                            }
+                                            append(" · 简化 ${(bgConfig.simplification * 100f).toInt()}%")
+                                            if (bgConfig.invert) append(" · 反相")
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    scope.launch {
+                                        val savedSource = withContext(Dispatchers.IO) {
+                                            ScheduleGrayscaleProcessor.loadSavedSourceBitmap(context)
+                                        }
+                                        if (savedSource != null) {
+                                            editorSource = savedSource to false
+                                        } else {
+                                            imagePicker.launch("image/*")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text("重新调整")
+                            }
+                            OutlinedButton(
+                                onClick = { imagePicker.launch("image/*") },
+                                modifier = Modifier.weight(1f),
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Text("换张图片")
+                            }
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            ScheduleGrayscaleProcessor.deleteMaskAndSource(context)
+                                        }
+                                        bgConfig = bgConfig.copy(enabled = false, version = System.currentTimeMillis())
+                                        vm.saveSettings(
+                                            mapOf(
+                                                "scheduleBgEnabled" to false,
+                                                "scheduleBgVersion" to bgConfig.version,
+                                            ),
+                                        )
+                                    }
+                                },
+                            ) {
+                                Text("清除")
+                            }
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = { imagePicker.launch("image/*") },
+                            modifier = Modifier.fillMaxWidth(),
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("上传图片制作灰度背景")
+                        }
+                    }
                 }
             }
 
@@ -420,6 +637,7 @@ internal fun SettingsPage(
                             vm.saveSettings(
                                 mapOf(
                                     "semesterStartDate" to semester.trim(),
+                                    "isImportExperimentCourse" to importExperiment,
                                     "isEnableCourseLiveActivity" to live,
                                     "isEnableCourseReminders" to reminders,
                                     "themeMode" to theme,
@@ -472,8 +690,40 @@ internal fun DataPage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var importKind by remember { mutableStateOf("schedule") }
+    var showAcademicImport by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    if (showAcademicImport) {
+        AcademicScheduleImportDialog(
+            vm = vm,
+            onDismiss = { showAcademicImport = false },
+            onImported = { result ->
+                showAcademicImport = false
+                when (result.experimentResult) {
+                    ExperimentCourseImportResult.IMPORTED -> {
+                        statusMessage = "已导入课表（含 ${result.experimentCourseCount} 节实验课）"
+                        error = null
+                    }
+
+                    ExperimentCourseImportResult.EMPTY -> {
+                        statusMessage = "已导入理论课表，未查询到实验课表"
+                        error = null
+                    }
+
+                    ExperimentCourseImportResult.FAILED -> {
+                        statusMessage = "已导入理论课表"
+                        error = "实验课表导入失败：${result.experimentError ?: "未知错误"}"
+                    }
+
+                    ExperimentCourseImportResult.NOT_REQUESTED -> {
+                        statusMessage = "已导入理论课表"
+                        error = null
+                    }
+                }
+            },
+        )
+    }
 
     val importer = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -542,7 +792,15 @@ internal fun DataPage(
             ExpressiveSegmentedGroup {
                 ExpressiveSegmentedActionRow(
                     index = 0,
-                    count = 3,
+                    count = 4,
+                    title = "从教务系统导入课表",
+                    subtitle = "选择学年学期，可同时导入实验课表（不含大物实验）",
+                    leading = { Icon(Icons.Rounded.Sync, contentDescription = null) },
+                    onClick = { showAcademicImport = true },
+                )
+                ExpressiveSegmentedActionRow(
+                    index = 1,
+                    count = 4,
                     title = "导入课表 JSON",
                     subtitle = "支持原 Sachet 课表与教务原始数据",
                     leading = { Icon(Icons.Rounded.UploadFile, contentDescription = null) },
@@ -552,8 +810,8 @@ internal fun DataPage(
                     },
                 )
                 ExpressiveSegmentedActionRow(
-                    index = 1,
-                    count = 3,
+                    index = 2,
+                    count = 4,
                     title = "导入课程配色",
                     subtitle = "兼容原 Sachet 配色 JSON",
                     leading = { Icon(Icons.Rounded.Palette, contentDescription = null) },
@@ -563,8 +821,8 @@ internal fun DataPage(
                     },
                 )
                 ExpressiveSegmentedActionRow(
-                    index = 2,
-                    count = 3,
+                    index = 3,
+                    count = 4,
                     title = "导出到日历",
                     subtitle = "按教学楼真实作息生成 ICS",
                     leading = { Icon(Icons.Rounded.Download, contentDescription = null) },
@@ -579,6 +837,192 @@ internal fun DataPage(
             }
         }
     }
+}
+
+@Composable
+private fun AcademicScheduleImportDialog(
+    vm: SachetViewModel,
+    onDismiss: () -> Unit,
+    onImported: (ScheduleRefreshResult) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var reloadKey by remember { mutableIntStateOf(0) }
+    var loadingForm by remember { mutableStateOf(true) }
+    var importing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var defaults by remember { mutableStateOf<ScheduleImportDefaults?>(null) }
+    var selectedXnm by remember { mutableStateOf("") }
+    var selectedXqm by remember { mutableStateOf("") }
+    var importExperiment by remember {
+        mutableStateOf(vm.repository.settings().optBoolean("isImportExperimentCourse", true))
+    }
+    var pickingField by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(reloadKey) {
+        loadingForm = true
+        error = null
+        try {
+            val loaded = vm.repository.scheduleImportDefaults()
+            defaults = loaded
+            selectedXnm = loaded.defaultXnm
+            selectedXqm = loaded.defaultXqm
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: "获取可选学期失败"
+        } finally {
+            loadingForm = false
+        }
+    }
+
+    val activeDefaults = defaults
+    if (pickingField != null && activeDefaults != null) {
+        val form = activeDefaults.form
+        val isYear = pickingField == "xnm"
+        val options = if (isYear) {
+            form.xnmOptions.map { it to (form.xnmLabels[it] ?: it) }
+        } else {
+            form.xqmOptions.map { code ->
+                val rawLabel = form.xqmLabels[code] ?: when (code) {
+                    "3" -> "第 1 学期"
+                    "12" -> "第 2 学期"
+                    "16" -> "第 3 学期"
+                    else -> code
+                }
+                val display = when (rawLabel) {
+                    "1" -> "第 1 学期"
+                    "2" -> "第 2 学期"
+                    "3" -> "第 3 学期"
+                    else -> rawLabel
+                }
+                code to display
+            }
+        }
+        ExpressiveChoiceSheet(
+            title = if (isYear) "选择学年" else "选择学期",
+            options = options,
+            selectedKey = if (isYear) selectedXnm else selectedXqm,
+            onSelect = { (value, _) ->
+                if (isYear) selectedXnm = value else selectedXqm = value
+            },
+            onDismiss = { pickingField = null },
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!importing) onDismiss() },
+        shape = MaterialTheme.shapes.extraLarge,
+        title = {
+            Text("从教务系统导入课表", style = MaterialTheme.typography.headlineSmallEmphasized)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when {
+                    loadingForm -> XachetInlineBusyIndicator("正在获取可选学期")
+                    activeDefaults == null -> {
+                        error?.let {
+                            ExpressiveMessageBanner(message = it, isError = true)
+                        }
+                    }
+
+                    else -> {
+                        val form = activeDefaults.form
+                        val xnmLabel = form.xnmLabels[selectedXnm] ?: selectedXnm
+                        val rawXqmLabel = form.xqmLabels[selectedXqm] ?: selectedXqm
+                        val xqmDisplay = when (rawXqmLabel) {
+                            "1" -> "第 1 学期"
+                            "2" -> "第 2 学期"
+                            "3" -> "第 3 学期"
+                            else -> rawXqmLabel
+                        }
+                        ExpressiveSegmentedGroup {
+                            ExpressiveSelectorRow(
+                                index = 0,
+                                count = 2,
+                                label = "学年",
+                                selectedLabel = xnmLabel,
+                                onClick = { if (!importing) pickingField = "xnm" },
+                                leading = { Icon(Icons.Rounded.DateRange, contentDescription = null) },
+                            )
+                            ExpressiveSelectorRow(
+                                index = 1,
+                                count = 2,
+                                label = "学期",
+                                selectedLabel = xqmDisplay,
+                                onClick = { if (!importing) pickingField = "xqm" },
+                                leading = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null) },
+                            )
+                        }
+                        ExpressiveSegmentedGroup {
+                            ExpressiveSwitchRow(
+                                index = 0,
+                                count = 1,
+                                title = "同时导入实验课表",
+                                subtitle = "不含大物实验",
+                                checked = importExperiment,
+                                onCheckedChange = { if (!importing) importExperiment = it },
+                                enabled = !importing,
+                                leading = { Icon(Icons.Rounded.Science, contentDescription = null) },
+                            )
+                        }
+                        if (importing) {
+                            XachetInlineBusyIndicator("正在导入课表")
+                        }
+                        error?.let {
+                            ExpressiveMessageBanner(
+                                message = it,
+                                isError = true,
+                                onDismiss = { error = null },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!loadingForm && activeDefaults == null) {
+                Button(
+                    onClick = { reloadKey++ },
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text("重试")
+                }
+            } else {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            importing = true
+                            error = null
+                            try {
+                                val result = vm.importFromAcademic(selectedXnm, selectedXqm, importExperiment)
+                                onImported(result)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = e.message ?: "导入课表失败"
+                            } finally {
+                                importing = false
+                            }
+                        }
+                    },
+                    enabled = !loadingForm && !importing && activeDefaults != null &&
+                        selectedXnm.isNotBlank() && selectedXqm.isNotBlank(),
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(if (importing) "导入中" else "确认导入")
+                }
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = { if (!importing) onDismiss() },
+                enabled = !importing,
+                shapes = ButtonDefaults.shapes(),
+            ) {
+                Text("取消")
+            }
+        },
+    )
 }
 
 private enum class TranscriptView { FORM, PDF }

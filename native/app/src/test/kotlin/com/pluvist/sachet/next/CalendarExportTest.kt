@@ -25,4 +25,22 @@ class CalendarExportTest {
         val courses=CourseParser.fromServer(body)
         assertNotEquals(courses[0].id,courses[1].id)
     }
+    @Test fun exportsExperimentMetadataInIcsDescription() {
+        val exp=Course(
+            id="exp-1",
+            title="数字电路实验",
+            place="信息科技大楼402",
+            teacher="赵老师",
+            weekday=1,
+            first=3,
+            last=4,
+            weeks=setOf(1),
+            isExperiment=true,
+            experimentName="触发器,测试",
+            experimentGroupName="A;1组",
+        )
+        val output=CalendarExport.ics(listOf(exp),LocalDate.of(2026,10,26),ZoneId.of("Asia/Shanghai"))
+        assertTrue(output.contains("SUMMARY:数字电路实验\r\n"))
+        assertTrue(output.contains("DESCRIPTION:实验项目：触发器\\,测试\\n实验分组：A\\;1组\\n指导教师：赵老师\r\n"))
+    }
 }

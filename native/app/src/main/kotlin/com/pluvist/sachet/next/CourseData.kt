@@ -11,6 +11,9 @@ data class Course(
     val id: String, val title: String, val place: String, val teacher: String,
     val weekday: Int, val first: Int, val last: Int, val weeks: Set<Int>,
     val routine: String = "auto",
+    val isExperiment: Boolean = false,
+    val experimentName: String = "",
+    val experimentGroupName: String = "",
 ) {
     val isCustom: Boolean get() = id.startsWith(CustomCourseCodec.ID_PREFIX)
     val staggered: Boolean get() = routine == "staggered" ||
@@ -18,6 +21,21 @@ data class Course(
     fun interval(): Pair<LocalTime, LocalTime> =
         LessonTimes.start(first, staggered) to LessonTimes.end(last, staggered)
 }
+
+enum class ExperimentCourseImportResult {
+    NOT_REQUESTED,
+    IMPORTED,
+    EMPTY,
+    FAILED,
+}
+
+@Immutable
+data class ScheduleRefreshResult(
+    val courses: List<Course>,
+    val experimentResult: ExperimentCourseImportResult = ExperimentCourseImportResult.NOT_REQUESTED,
+    val experimentCourseCount: Int = 0,
+    val experimentError: String? = null,
+)
 
 internal val DefaultTeachingBuildings: List<String> = listOf(
     "第一教学楼",
@@ -123,6 +141,26 @@ object LessonTimes {
 }
 
 object CourseParser {
+    const val EXPERIMENT_COURSES_KEY = "experimentCourses"
+
+    private val experimentEntryPattern = Regex(
+        """星期\s*([一二三四五六七日天])\s*\[([^\]]*)\]\s*([\s\S]*?)(?=\s*星期\s*[一二三四五六七日天]\s*\[|\s*$)""",
+    )
+    private val experimentWeekdayMap = mapOf(
+        "一" to 1,
+        "二" to 2,
+        "三" to 3,
+        "四" to 4,
+        "五" to 5,
+        "六" to 6,
+        "七" to 7,
+        "日" to 7,
+        "天" to 7,
+    )
+
+    private fun optCleanString(obj: JSONObject, key: String): String =
+        if (obj.isNull(key)) "" else obj.optString(key).trim()
+
     fun weeks(raw: String): Set<Int> {
         val result = sortedSetOf<Int>()
         raw.replace("周", "").replace('，', ',').replace(Regex("\\s"), "").split(',').filter(String::isNotEmpty).forEach { part ->
@@ -137,8 +175,9 @@ object CourseParser {
     }
 
     fun fromServer(body: String): List<Course> {
-        val rows = JSONObject(body).getJSONArray("kbList")
-        return (0 until rows.length()).map { index ->
+        val root = JSONObject(body)
+        val rows = root.getJSONArray("kbList")
+        val regularCourses = (0 until rows.length()).map { index ->
             val row = rows.getJSONObject(index)
             val sections = Regex("\\d+").findAll(row.getString("jc")).map { it.value.toInt() }.toList()
             val first = sections.firstOrNull() ?: error("课程节次为空")
@@ -146,9 +185,177 @@ object CourseParser {
             require(first in 1..11 && last in first..11) { "课程节次无效" }
             val day = row.getString("xqj").toInt()
             require(day in 1..7) { "课程星期无效" }
-            Course("${row.optString("jxb_id").ifBlank { row.optString("kcmc") }}-$day-$first-$last-${row.optString("cdmc")}-${row.optString("zcd")}",
-                row.getString("kcmc"), row.optString("cdmc"), row.optString("xm"), day, first, last,
-                weeks(row.getString("zcd")))
+            val title = row.getString("kcmc")
+            val place = optCleanString(row, "cdmc")
+            val teacher = optCleanString(row, "xm")
+            val weeksText = row.getString("zcd")
+            val isExperiment = row.optBoolean("isExperimentCourse", false)
+            val experimentName = optCleanString(row, "experimentName")
+            val experimentGroupName = optCleanString(row, "experimentGroupName")
+            Course(
+                id = "${optCleanString(row, "jxb_id").ifBlank { title }}-$day-$first-$last-$place-$weeksText",
+                title = title,
+                place = place,
+                teacher = teacher,
+                weekday = day,
+                first = first,
+                last = last,
+                weeks = weeks(weeksText),
+                isExperiment = isExperiment,
+                experimentName = experimentName,
+                experimentGroupName = experimentGroupName,
+            )
+        }
+        val experimentCourses = parsePersistedExperimentCourses(root.optJSONArray(EXPERIMENT_COURSES_KEY))
+        return regularCourses + experimentCourses
+    }
+
+    fun fromExperimentServer(body: String): List<Course> {
+        val root = JSONObject(body)
+        val items = root.optJSONArray("items") ?: return emptyList()
+        if (items.length() == 0) return emptyList()
+        val parsed = ArrayList<Course>(items.length())
+        val seenIds = HashSet<String>(items.length() * 2)
+        for (index in 0 until items.length()) {
+            val row = items.optJSONObject(index) ?: error("实验课记录格式异常")
+            val title = optCleanString(row, "kcmc")
+            require(title.isNotBlank()) { "实验课程名称为空" }
+            val teacher = optCleanString(row, "jsxm")
+            val experimentName = optCleanString(row, "xmmc")
+            val experimentGroupName = optCleanString(row, "syfzmc")
+            val rawSchedule = optCleanString(row, "sksjdd")
+            require(rawSchedule.isNotBlank()) { "实验课上课时间和地点为空：$title" }
+
+            val matches = experimentEntryPattern.findAll(rawSchedule).toList()
+            require(matches.isNotEmpty()) { "解析实验课时间地点失败：$rawSchedule" }
+
+            val rowKey = optCleanString(row, "xmz_id")
+                .ifBlank { optCleanString(row, "row_id") }
+                .ifBlank { optCleanString(row, "kch") }
+                .ifBlank { title }
+
+            for (match in matches) {
+                val dayChar = match.groupValues[1]
+                val weekday = experimentWeekdayMap[dayChar] ?: error("实验课星期解析失败：星期$dayChar")
+                val sessionsAndWeeks = match.groupValues[2].trim()
+                require(sessionsAndWeeks.isNotBlank()) { "实验课缺少节次和周次：${match.value}" }
+                val place = match.groupValues[3]
+                    .trim()
+                    .replace(Regex("""\s*[,，]\s*$"""), "")
+                    .trim()
+
+                val normalized = sessionsAndWeeks
+                    .replace('，', ',')
+                    .replace(Regex(""",\s+"""), ",")
+                val parts = normalized.split(Regex("""\s+""")).filter(String::isNotEmpty)
+                require(parts.size >= 2) { "实验课节次周次格式无效：$sessionsAndWeeks" }
+
+                val sessionsStr = parts[0]
+                val weeksStr = parts.drop(1).joinToString("")
+                val weekSet = weeks(weeksStr)
+                val sessionParts = sessionsStr.split(',').map(String::trim).filter(String::isNotEmpty)
+                require(sessionParts.isNotEmpty()) { "实验课节次为空：$sessionsAndWeeks" }
+
+                for (sessionToken in sessionParts) {
+                    val nums = Regex("""\d+""").findAll(sessionToken).map { it.value.toInt() }.toList()
+                    val first = nums.firstOrNull() ?: error("实验课节次解析失败：$sessionToken")
+                    val last = nums.last()
+                    require(nums.size <= 2 && first in 1..11 && last in first..11) { "实验课节次范围无效：$sessionToken" }
+
+                    val baseId = "exp-$rowKey-$weekday-$first-$last-$place-${weekSet.joinToString(",")}-$experimentName-$experimentGroupName"
+                    var uniqueId = baseId
+                    var suffix = 1
+                    while (!seenIds.add(uniqueId)) {
+                        suffix++
+                        uniqueId = "$baseId#$suffix"
+                    }
+                    parsed += Course(
+                        id = uniqueId,
+                        title = title,
+                        place = place,
+                        teacher = teacher,
+                        weekday = weekday,
+                        first = first,
+                        last = last,
+                        weeks = weekSet,
+                        isExperiment = true,
+                        experimentName = experimentName,
+                        experimentGroupName = experimentGroupName,
+                    )
+                }
+            }
+        }
+        return parsed
+    }
+
+    fun serializeExperimentCourses(courses: List<Course>): JSONArray {
+        val array = JSONArray()
+        courses.filter { it.isExperiment }.forEach { course ->
+            array.put(
+                JSONObject()
+                    .put("id", course.id)
+                    .put("title", course.title)
+                    .put("place", course.place)
+                    .put("teacher", course.teacher)
+                    .put("weekday", course.weekday)
+                    .put("first", course.first)
+                    .put("last", course.last)
+                    .put("weeks", JSONArray(course.weeks.sorted()))
+                    .put("isExperiment", true)
+                    .put("experimentName", course.experimentName)
+                    .put("experimentGroupName", course.experimentGroupName),
+            )
+        }
+        return array
+    }
+
+    private fun parsePersistedExperimentCourses(array: JSONArray?): List<Course> {
+        if (array == null || array.length() == 0) return emptyList()
+        val seenIds = HashSet<String>(array.length())
+        return buildList(array.length()) {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val title = optCleanString(obj, "title")
+                val place = optCleanString(obj, "place")
+                val teacher = optCleanString(obj, "teacher")
+                val weekday = obj.optInt("weekday")
+                val first = obj.optInt("first")
+                val last = obj.optInt("last")
+                val weeksArr = obj.optJSONArray("weeks") ?: continue
+                val weeks = sortedSetOf<Int>()
+                for (w in 0 until weeksArr.length()) {
+                    val weekNum = weeksArr.optInt(w)
+                    if (weekNum in 1..60) weeks.add(weekNum)
+                }
+                if (title.isBlank() || weekday !in 1..7 || first !in 1..11 || last !in first..11 || weeks.isEmpty()) {
+                    continue
+                }
+                val experimentName = optCleanString(obj, "experimentName")
+                val experimentGroupName = optCleanString(obj, "experimentGroupName")
+                val rawId = optCleanString(obj, "id")
+                    .ifBlank { "exp-$title-$weekday-$first-$last-$place-${weeks.joinToString(",")}-$experimentName-$experimentGroupName" }
+                var uniqueId = rawId
+                var suffix = 1
+                while (!seenIds.add(uniqueId)) {
+                    suffix++
+                    uniqueId = "$rawId#$suffix"
+                }
+                add(
+                    Course(
+                        id = uniqueId,
+                        title = title,
+                        place = place,
+                        teacher = teacher,
+                        weekday = weekday,
+                        first = first,
+                        last = last,
+                        weeks = weeks,
+                        isExperiment = obj.optBoolean("isExperiment", true),
+                        experimentName = experimentName,
+                        experimentGroupName = experimentGroupName,
+                    ),
+                )
+            }
         }
     }
 
@@ -162,10 +369,30 @@ object CourseParser {
                     val item = row.optInt("item", slot)
                     val first = listOf(1, 3, 5, 7, 9)[item % 5]
                     val weeks = row.getJSONArray("weeks")
-                    add(Course("$item-$i-${row.optString("title")}", row.getString("title"), row.optString("place"),
-                        row.optString("instructor"), item / 5 + 1, first,
-                        (first + row.optInt("length", 2) - 1).coerceAtMost(11),
-                        (0 until weeks.length()).map { weeks.getInt(it) }.toSet()))
+                    val title = row.getString("title")
+                    val isExperiment = row.optBoolean("isExperimentCourse", false)
+                    val experimentName = optCleanString(row, "experimentName")
+                    val experimentGroupName = optCleanString(row, "experimentGroupName")
+                    val id = if (isExperiment) {
+                        "exp-$item-$i-$title-$experimentName-$experimentGroupName"
+                    } else {
+                        "$item-$i-$title"
+                    }
+                    add(
+                        Course(
+                            id = id,
+                            title = title,
+                            place = optCleanString(row, "place"),
+                            teacher = optCleanString(row, "instructor"),
+                            weekday = item / 5 + 1,
+                            first = first,
+                            last = (first + row.optInt("length", 2) - 1).coerceAtMost(11),
+                            weeks = (0 until weeks.length()).map { weeks.getInt(it) }.toSet(),
+                            isExperiment = isExperiment,
+                            experimentName = experimentName,
+                            experimentGroupName = experimentGroupName,
+                        ),
+                    )
                 }
             }
         }

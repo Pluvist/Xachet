@@ -7,7 +7,9 @@
 package com.pluvist.sachet.next
 
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Paint
+import androidx.compose.foundation.Image
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -90,6 +92,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -102,10 +105,12 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -128,7 +133,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalTime
@@ -341,6 +348,7 @@ internal fun SchedulePage(
     semester: LocalDate,
     status: CourseStatus,
     appearanceSnapshot: String,
+    settingsSnapshot: String = "{}",
     colors: Map<String, String>,
     uiScalePercent: Int = DEFAULT_UI_SCALE_PERCENT,
     isActive: Boolean = true,
@@ -355,6 +363,9 @@ internal fun SchedulePage(
     onScaleCommit: (Float) -> Unit,
     onRefresh: () -> Unit,
     onAddCustomCourse: (Course) -> Unit = {},
+    syncNotice: String? = null,
+    syncNoticeIsError: Boolean = false,
+    onDismissSyncNotice: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -432,6 +443,13 @@ internal fun SchedulePage(
         }
     }
 
+    LaunchedEffect(syncNotice, syncNoticeIsError) {
+        if (syncNotice != null && !syncNoticeIsError) {
+            kotlinx.coroutines.delay(4000L)
+            onDismissSyncNotice()
+        }
+    }
+
     LaunchedEffect(isActive) {
         if (isActive) {
             if (mode == 0) {
@@ -480,6 +498,20 @@ internal fun SchedulePage(
                     onSelect = { mode = it },
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 6.dp),
                 )
+                AnimatedVisibility(
+                    visible = syncNotice != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                ) {
+                    syncNotice?.let { notice ->
+                        ExpressiveMessageBanner(
+                            message = notice,
+                            isError = syncNoticeIsError,
+                            onDismiss = onDismissSyncNotice,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                }
             }
         },
     ) { topPadding ->
@@ -499,12 +531,59 @@ internal fun SchedulePage(
                 .padding(top = topPadding.calculateTopPadding())
                 .then(pinchScaleModifier),
         ) {
+            val context = LocalContext.current
+            val bgConfig = remember(settingsSnapshot) {
+                ScheduleBgConfig.fromSettingsJson(
+                    runCatching { JSONObject(settingsSnapshot) }.getOrElse { JSONObject() },
+                )
+            }
+            val darkBgArgb = MaterialTheme.colorScheme.surface.toArgb()
+            val midBgArgb = MaterialTheme.colorScheme.secondaryContainer.toArgb()
+            val lightBgArgb = MaterialTheme.colorScheme.secondary.toArgb()
+            val bgColoredBitmap by produceState<Bitmap?>(
+                initialValue = null,
+                bgConfig.enabled,
+                bgConfig.version,
+                darkBgArgb,
+                midBgArgb,
+                lightBgArgb,
+            ) {
+                value = if (bgConfig.enabled) {
+                    withContext(Dispatchers.IO) {
+                        ScheduleGrayscaleProcessor.loadMaskBitmap(context)?.let { raw ->
+                            ScheduleGrayscaleProcessor.colorizeThreeToneMask(
+                                mask = raw,
+                                darkColorArgb = darkBgArgb,
+                                midColorArgb = midBgArgb,
+                                lightColorArgb = lightBgArgb,
+                            )
+                        }
+                    }
+                } else {
+                    null
+                }
+            }
             val bottomClearance = contentPadding.calculateBottomPadding() + 16.dp
             val motionScheme = MaterialTheme.motionScheme
 
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { viewportPx ->
+                        ScheduleDisplayDimensionTracker.record(context, viewportPx.width, viewportPx.height)
+                    },
+            ) {
                 val viewportWidth = maxWidth
                 val viewportHeight = maxHeight
+
+                bgColoredBitmap?.let { coloredBmp ->
+                    Image(
+                        bitmap = remember(coloredBmp) { coloredBmp.asImageBitmap() },
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
 
                 AnimatedContent(
                     targetState = mode,
@@ -1198,7 +1277,7 @@ private fun WeekGrid(
                                                 },
                                             )
                                             .semantics {
-                                                contentDescription = "${course.title}，${course.place}，第${course.first}至${course.last}节"
+                                                contentDescription = "${if (course.isExperiment) "实验课，" else ""}${course.title}，${course.place}，第${course.first}至${course.last}节"
                                             }
                                             .clickable { onCourse(course, heroKey) }
                                             .padding(horizontal = style.cardHorizontalPadding, vertical = style.cardVerticalPadding)

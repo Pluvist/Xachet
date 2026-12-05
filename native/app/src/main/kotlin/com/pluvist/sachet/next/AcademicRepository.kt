@@ -48,6 +48,7 @@ class AccountStore(context: Context) {
 data class HttpResult(val status:Int,val body:String,val headers:Map<String?,List<String>>)
 class AcademicHttp {
     private fun referer(path:String):String {
+        if(path.startsWith("kbcx/") || path.startsWith("xssygl/")) return "kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"
         val feature=QueryFeature.all.firstOrNull{path.substringBefore('/').let{prefix->it.index.startsWith("$prefix/")}}
         return feature?.index ?: if(path.startsWith("bysxxcx/"))"bysxxcx/xscjzbdy_cxXscjzbdyIndex.html?gnmkdm=N558020&layout=default" else "xtgl/index_initMenu.html"
     }
@@ -162,6 +163,8 @@ data class QueryChoice(val key:String,val label:String,val values:List<Pair<Stri
 data class CachedQuery(val parameters:Map<String,String>,val rows:List<JSONObject>,val savedAt:Long)
 @Immutable
 data class ManagedDataFile(val path:String,val name:String,val kind:String,val bytes:Long)
+@Immutable
+data class ScheduleImportDefaults(val form:ScheduleFormSelection,val defaultXnm:String,val defaultXqm:String)
 
 class AcademicRepository(private val context:Context) {
     @Volatile private var uiBenchmark:AcademicUiBenchmark?=null
@@ -282,25 +285,115 @@ class AcademicRepository(private val context:Context) {
         val root=JSONObject(String(file.readFully()));val rows=root.getJSONArray("rows");val parameters=root.getJSONObject("parameters")
         CachedQuery(parameters.keys().asSequence().associateWith{parameters.getString(it)},(0 until rows.length()).map{rows.getJSONObject(it)},root.optLong("savedAt"))
     }
-    suspend fun refresh():List<Course> = refreshLock.withLock { authorized { account ->
-        val html=http.authenticated("kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151",account.cookie)
-        val document=Jsoup.parse(html)
-        fun selected(id:String)=document.selectFirst("select#$id option[selected]")?.attr("value") ?: document.selectFirst("select#$id option")?.attr("value") ?: error("无法读取当前学期")
-        val body=http.authenticated("kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151",account.cookie,mapOf("xnm" to selected("xnm"),"xqm" to selected("xqm"),"kzlx" to "ck","xsdm" to "","kclbdm" to ""))
-        CourseParser.fromServer(body)
-        check(accounts.read().cookie==account.cookie) { "账号已变更，未保存旧账号的课表" }
-        val calendar=runCatching{http.authenticated("xtgl/index_cxAreaFive.html?localeKey=zh_CN&gnmkdm=index",account.cookie)}.getOrNull()
-        calendar?.let {
-            Regex("学期[（(](\\d{4}-\\d{2}-\\d{2})至").find(Jsoup.parse(it).text())?.groupValues?.get(1)?.let { date ->
-                updateSettings("保存学期日期失败"){it.put("semesterStartDate",date)}
-            }
+    private fun fetchCalendarTerm(account:Account):AcademicCalendarTerm? {
+        val calendarHtml=try {
+            http.authenticated("xtgl/index_cxAreaFive.html?localeKey=zh_CN&gnmkdm=index",account.cookie)
+        } catch (expired:SessionExpired) {
+            throw expired
+        } catch (cancelled:kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_:Throwable) {
+            null
         }
-        synchronized(scheduleDataLock) {
+        return calendarHtml?.let(AcademicProtocol::parseCalendarTerm)
+    }
+    private fun fetchExperimentCourses(
+        account:Account,
+        xnm:String,
+        xqm:String,
+    ):Triple<List<Course>,ExperimentCourseImportResult,String?> = try {
+        val experimentBody=http.authenticated(
+            "xssygl/sykbcx_cxSykbcxxsIndex.html?doType=query&gnmkdm=N2151",
+            account.cookie,
+            AcademicProtocol.experimentScheduleParameters(xnm,xqm),
+        )
+        val parsed=CourseParser.fromExperimentServer(experimentBody)
+        if(parsed.isEmpty()) Triple(emptyList(),ExperimentCourseImportResult.EMPTY,null)
+        else Triple(parsed,ExperimentCourseImportResult.IMPORTED,null)
+    } catch (expired:SessionExpired) {
+        throw expired
+    } catch (cancelled:kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error:Throwable) {
+        Triple(emptyList(),ExperimentCourseImportResult.FAILED,error.message ?: error.toString())
+    }
+    suspend fun scheduleImportDefaults():ScheduleImportDefaults = authorized { account ->
+        val html=http.authenticated("kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151",account.cookie)
+        val form=AcademicProtocol.parseScheduleForm(html)
+        val calendar=fetchCalendarTerm(account)
+        val cachedTerm=synchronized(scheduleDataLock) {
+            val file=AtomicFile(File(context.filesDir,"native-schedule.json"))
+            if(file.baseFile.exists()) AcademicProtocol.parseCachedScheduleTerm(String(file.readFully())) else null
+        }
+        val cachedStartDate=settings().optString("semesterStartDate").take(10).let {
+            runCatching { LocalDate.parse(it) }.getOrNull()
+        }
+        val target=AcademicProtocol.resolveScheduleRefreshTarget(
+            form=form,
+            calendar=calendar,
+            cachedTerm=cachedTerm,
+            cachedStartDate=cachedStartDate,
+        )
+        ScheduleImportDefaults(form=form,defaultXnm=target.xnm,defaultXqm=target.xqm)
+    }
+    suspend fun refresh():List<Course> = refreshWithResult().courses
+    suspend fun refreshWithResult(
+        xnmOverride:String? = null,
+        xqmOverride:String? = null,
+        importExperiment:Boolean? = null,
+    ):ScheduleRefreshResult = refreshLock.withLock { authorized { account ->
+        val calendar:AcademicCalendarTerm?
+        val target=if (xnmOverride != null && xqmOverride != null) {
+            calendar=fetchCalendarTerm(account)
+            val matchedStart=calendar?.takeIf { it.xnm == xnmOverride && it.xqm == xqmOverride }?.startDate
+            ScheduleRefreshTarget(xnmOverride,xqmOverride,matchedStart)
+        } else {
+            val html=http.authenticated("kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151",account.cookie)
+            val form=AcademicProtocol.parseScheduleForm(html)
+            calendar=fetchCalendarTerm(account)
+            val cachedTerm=synchronized(scheduleDataLock) {
+                val file=AtomicFile(File(context.filesDir,"native-schedule.json"))
+                if(file.baseFile.exists()) AcademicProtocol.parseCachedScheduleTerm(String(file.readFully())) else null
+            }
+            val cachedStartDate=settings().optString("semesterStartDate").take(10).let {
+                runCatching { LocalDate.parse(it) }.getOrNull()
+            }
+            AcademicProtocol.resolveScheduleRefreshTarget(
+                form=form,
+                calendar=calendar,
+                cachedTerm=cachedTerm,
+                cachedStartDate=cachedStartDate,
+            )
+        }
+        val body=http.authenticated("kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151",account.cookie,mapOf("xnm" to target.xnm,"xqm" to target.xqm,"kzlx" to "ck","xsdm" to "","kclbdm" to ""))
+        CourseParser.fromServer(body)
+        val shouldImportExperiment=importExperiment ?: settings().optBoolean("isImportExperimentCourse",true)
+        val (experimentCourses,experimentResult,experimentError)=if (shouldImportExperiment) {
+            fetchExperimentCourses(account,target.xnm,target.xqm)
+        } else {
+            Triple(emptyList(),ExperimentCourseImportResult.NOT_REQUESTED,null)
+        }
+        check(accounts.read().cookie==account.cookie) { "账号已变更，未保存旧账号的课表" }
+        val storedBody=if (experimentCourses.isNotEmpty()) {
+            JSONObject(body).put(CourseParser.EXPERIMENT_COURSES_KEY,CourseParser.serializeExperimentCourses(experimentCourses)).toString()
+        } else {
+            body
+        }
+        target.semesterStartDate?.let { date ->
+            updateSettings("保存学期日期失败"){it.put("semesterStartDate",date.toString())}
+        }
+        val courses=synchronized(scheduleDataLock) {
             val file=AtomicFile(File(context.filesDir,"native-schedule.json"))
             val output=file.startWrite()
-            try { output.write(body.toByteArray()); file.finishWrite(output) } catch(error:Throwable) { file.failWrite(output); throw error }
+            try { output.write(storedBody.toByteArray()); file.finishWrite(output) } catch(error:Throwable) { file.failWrite(output); throw error }
             cachedSnapshot().also{publish(it)}
         }
+        ScheduleRefreshResult(
+            courses=courses,
+            experimentResult=experimentResult,
+            experimentCourseCount=experimentCourses.size,
+            experimentError=experimentError,
+        )
     } }
     suspend fun cached():List<Course> = withContext(Dispatchers.IO) { synchronized(scheduleDataLock){cachedSnapshot()} }
     private fun readBaseScheduleSnapshot():List<Course> {
@@ -381,13 +474,23 @@ class AcademicRepository(private val context:Context) {
         updateSettings { current->values.forEach{(key,value)->current.put(key,value)} }
     }
     suspend fun importSchedule(body:String):List<Course> = withContext(Dispatchers.IO) {
-        val courses=if(body.trimStart().startsWith("[")) CourseParser.fromLegacy(body) else CourseParser.fromServer(body)
+        val trimmed=body.trimStart()
+        val courses=if(trimmed.startsWith("[")) CourseParser.fromLegacy(body) else CourseParser.fromServer(body)
+        val regular=courses.filterNot{it.isExperiment}
+        val experimental=courses.filter{it.isExperiment}
         val rows=JSONArray()
-        courses.forEach{row->rows.put(JSONObject().put("jxb_id",row.id).put("kcmc",row.title).put("cdmc",row.place).put("xm",row.teacher)
+        regular.forEach{row->rows.put(JSONObject().put("jxb_id",row.id).put("kcmc",row.title).put("cdmc",row.place).put("xm",row.teacher)
             .put("xqj",row.weekday.toString()).put("jc","${row.first}-${row.last}节").put("zcd",row.weeks.sorted().joinToString(",")))}
+        val root=JSONObject().put("kbList",rows)
+        if(!trimmed.startsWith("[")) {
+            runCatching{JSONObject(body).optJSONObject("xsxx")}.getOrNull()?.let{xsxx->root.put("xsxx",xsxx)}
+        }
+        if(experimental.isNotEmpty()) {
+            root.put(CourseParser.EXPERIMENT_COURSES_KEY,CourseParser.serializeExperimentCourses(experimental))
+        }
         synchronized(scheduleDataLock) {
             val atomic=AtomicFile(File(context.filesDir,"native-schedule.json"));val stream=atomic.startWrite()
-            try{stream.write(JSONObject().put("kbList",rows).toString().toByteArray());atomic.finishWrite(stream)}catch(e:Throwable){atomic.failWrite(stream);throw e}
+            try{stream.write(root.toString().toByteArray());atomic.finishWrite(stream)}catch(e:Throwable){atomic.failWrite(stream);throw e}
             cachedSnapshot().also{publish(it)}
         }
     }

@@ -27,9 +27,18 @@ object CalendarExport {
         courses.forEach{course->course.weeks.sorted().forEach{week->
             val date=semester.plusWeeks((week-1).toLong()).plusDays((course.weekday-1).toLong())
             val(start,end)=course.interval()
+            val description=if(course.isExperiment) {
+                listOfNotNull(
+                    course.experimentName.takeIf{it.isNotBlank()}?.let{"实验项目：$it"},
+                    course.experimentGroupName.takeIf{it.isNotBlank()}?.let{"实验分组：$it"},
+                    course.teacher.takeIf{it.isNotBlank()}?.let{"指导教师：$it"},
+                ).joinToString("\n")
+            } else {
+                course.teacher
+            }
             append("BEGIN:VEVENT\r\nUID:${course.id.hashCode()}-$week@sachet.next\r\nDTSTAMP:${formatter.format(Instant.now())}\r\n")
             append("DTSTART:${formatter.format(date.atTime(start).atZone(zone).toInstant())}\r\nDTEND:${formatter.format(date.atTime(end).atZone(zone).toInstant())}\r\n")
-            append("SUMMARY:${escape(course.title)}\r\nLOCATION:${escape(course.place)}\r\nDESCRIPTION:${escape(course.teacher)}\r\nEND:VEVENT\r\n")
+            append("SUMMARY:${escape(course.title)}\r\nLOCATION:${escape(course.place)}\r\nDESCRIPTION:${escape(description)}\r\nEND:VEVENT\r\n")
         }}
         append("END:VCALENDAR\r\n")
     }

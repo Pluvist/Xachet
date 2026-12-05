@@ -3,6 +3,7 @@ package com.pluvist.sachet.next
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.LocalDate
 
 class AcademicProtocolTest {
     @Test fun deniedModuleDoesNotMasqueradeAsAnExpiredLoginOrEmptyList() {
@@ -87,5 +88,103 @@ class AcademicProtocolTest {
     @Test fun gpaAndTextbookFieldsUseOriginalResponseNames() {
         assertTrue(AcademicRecords.record("gpa",JSONObject().put("jdnjzypm",7)).fields.contains("年级专业排名" to "7"))
         assertTrue(AcademicRecords.record("textbooks",JSONObject().put("jczz","Author").put("discount_price","28.5")).fields.contains("作者" to "Author"))
+    }
+    @Test fun janFirstFormFlipDoesNotSwitchToSecondSemesterWhenCalendarSaysFirstTerm() {
+        val form=AcademicProtocol.parseScheduleForm(
+            "<select id=xnm><option value=2026 selected>2026-2027</option><option value=2025>2025-2026</option></select>" +
+                "<select id=xqm><option value=3>1</option><option value=12 selected>2</option></select>"
+        )
+        val calendar=AcademicProtocol.parseCalendarTerm("<table><tr><th>校历</th><th>2026-2027学年1学期(2026-09-07至2027-01-24)</th></tr></table>")
+        val target=AcademicProtocol.resolveScheduleRefreshTarget(
+            form=form,
+            calendar=calendar,
+            today=LocalDate.of(2027,1,1),
+        )
+        assertEquals("2026",target.xnm)
+        assertEquals("3",target.xqm)
+        assertEquals(LocalDate.of(2026,9,7),target.semesterStartDate)
+    }
+    @Test fun janFirstDoesNotSwitchToSecondSemesterBeforeStartDateEvenIfCalendarSwitchesEarly() {
+        val form=AcademicProtocol.parseScheduleForm(
+            "<select id=xnm><option value=2026 selected>2026-2027</option></select>" +
+                "<select id=xqm><option value=3>1</option><option value=12 selected>2</option></select>"
+        )
+        val calendar=AcademicProtocol.parseCalendarTerm("<table><tr><th>校历</th><th>2026-2027学年2学期(2027-03-01至2027-07-11)</th></tr></table>")
+        val target=AcademicProtocol.resolveScheduleRefreshTarget(
+            form=form,
+            calendar=calendar,
+            cachedTerm="2026" to "3",
+            cachedStartDate=LocalDate.of(2026,9,7),
+            today=LocalDate.of(2027,1,1),
+        )
+        assertEquals("2026",target.xnm)
+        assertEquals("3",target.xqm)
+        assertNull(target.semesterStartDate)
+    }
+    @Test fun janFirstFallsBackToFirstSemesterWhenCalendarUnavailableOrYearBumped() {
+        val form=AcademicProtocol.parseScheduleForm(
+            "<select id=xnm><option value=2027 selected>2027-2028</option><option value=2026>2026-2027</option></select>" +
+                "<select id=xqm><option value=3>1</option><option value=12 selected>2</option></select>"
+        )
+        val target=AcademicProtocol.resolveScheduleRefreshTarget(
+            form=form,
+            calendar=null,
+            today=LocalDate.of(2027,1,1),
+        )
+        assertEquals("2026",target.xnm)
+        assertEquals("3",target.xqm)
+        assertNull(target.semesterStartDate)
+    }
+    @Test fun switchesToSecondSemesterWithinPreTermWindowAndWhenInSecondSemester() {
+        val form=AcademicProtocol.parseScheduleForm(
+            "<select id=xnm><option value=2026 selected>2026-2027</option></select>" +
+                "<select id=xqm><option value=3>1</option><option value=12 selected>2</option></select>"
+        )
+        val calendar=AcademicProtocol.parseCalendarTerm("<table><tr><th>校历</th><th>2026-2027学年2学期(2027-03-01至2027-07-11)</th></tr></table>")
+        val preTerm=AcademicProtocol.resolveScheduleRefreshTarget(
+            form=form,
+            calendar=calendar,
+            today=LocalDate.of(2027,2,25),
+        )
+        assertEquals("2026",preTerm.xnm)
+        assertEquals("12",preTerm.xqm)
+        assertEquals(LocalDate.of(2027,3,1),preTerm.semesterStartDate)
+
+        val staleFirstTermCalendar=AcademicProtocol.parseCalendarTerm("<table><tr><th>校历</th><th>2026-2027学年1学期(2026-09-07至2027-01-24)</th></tr></table>")
+        val springTerm=AcademicProtocol.resolveScheduleRefreshTarget(
+            form=form,
+            calendar=staleFirstTermCalendar,
+            today=LocalDate.of(2027,3,5),
+        )
+        assertEquals("2026",springTerm.xnm)
+        assertEquals("12",springTerm.xqm)
+        assertNull(springTerm.semesterStartDate)
+    }
+    @Test fun cachedScheduleTermParsesServerXsxxMetadata() {
+        val body="""{"xsxx":{"XNMC":"2026-2027","XQMMC":"1"},"kbList":[]}"""
+        assertEquals("2026" to "3",AcademicProtocol.parseCachedScheduleTerm(body))
+    }
+    @Test fun experimentScheduleParametersAndFormLabelsMatchProtocol() {
+        val form=AcademicProtocol.parseScheduleForm(
+            "<select id=xnm><option value=2026 selected>2026-2027</option><option value=2025>2025-2026</option></select>" +
+                "<select id=xqm><option value=3 selected>1</option><option value=12>2</option></select>"
+        )
+        assertEquals(mapOf("2026" to "2026-2027","2025" to "2025-2026"),form.xnmLabels)
+        assertEquals(mapOf("3" to "1","12" to "2"),form.xqmLabels)
+
+        val params=AcademicProtocol.experimentScheduleParameters("2026","3",nowMillis=1700000000000L)
+        assertEquals("2026",params["xnm"])
+        assertEquals("3",params["xqm"])
+        assertEquals("ck",params["kzlx"])
+        assertEquals("",params["xsdm"])
+        assertEquals("",params["kclbdm"])
+        assertEquals("",params["kclxdm"])
+        assertEquals("false",params["_search"])
+        assertEquals("1700000000000",params["nd"])
+        assertEquals("1000",params["queryModel.showCount"])
+        assertEquals("1",params["queryModel.currentPage"])
+        assertEquals("",params["queryModel.sortName"])
+        assertEquals("asc",params["queryModel.sortOrder"])
+        assertEquals("0",params["time"])
     }
 }

@@ -5,9 +5,32 @@ import org.jsoup.Jsoup
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.net.URI
+import java.time.LocalDate
 
 @Immutable
 data class AcademicForm(val choices:List<QueryChoice>,val notices:List<String> = emptyList())
+@Immutable
+data class ScheduleFormSelection(
+    val selectedXnm:String,
+    val selectedXqm:String,
+    val xnmOptions:List<String>,
+    val xqmOptions:List<String>,
+    val xnmLabels:Map<String,String> = emptyMap(),
+    val xqmLabels:Map<String,String> = emptyMap(),
+)
+@Immutable
+data class AcademicCalendarTerm(
+    val xnm:String?,
+    val xqm:String?,
+    val startDate:LocalDate,
+    val endDate:LocalDate? = null,
+)
+@Immutable
+data class ScheduleRefreshTarget(
+    val xnm:String,
+    val xqm:String,
+    val semesterStartDate:LocalDate?,
+)
 class AcademicFailure(val reason:String,message:String):IllegalStateException(message)
 
 /** The seven ZF modules have distinct forms; DOM names are not a universal API contract. */
@@ -68,5 +91,206 @@ object AcademicProtocol {
             uri.path.startsWith("/jwglxt/templete/scorePrint/") && uri.path.endsWith(".pdf",true) &&
             uri.normalize().path==uri.path && uri.path.split('/').none{it=="."||it==".."} && uri.rawQuery==null) { "成绩单下载地址无效" }
         return uri.toASCIIString()
+    }
+
+    private const val PRE_TERM_SWITCH_DAYS = 7L
+    private const val STALE_CALENDAR_GRACE_WEEKS = 3L
+    private const val FALL_TERM_MAX_WEEKS = 21L
+
+    fun parseScheduleForm(html:String):ScheduleFormSelection {
+        checkAvailability(html)
+        val doc=Jsoup.parse(html)
+        fun parseSelect(id:String,label:String):Triple<List<String>,String,Map<String,String>> {
+            val select=doc.selectFirst("select#$id") ?: error("无法读取当前$label")
+            val labelMap=linkedMapOf<String,String>()
+            val options=select.select("option[value]")
+                .mapNotNull { option ->
+                    val value=option.attr("value").trim()
+                    if (value.isBlank()) null else {
+                        val text=option.text().trim().ifBlank { value }
+                        labelMap.putIfAbsent(value,text)
+                        value
+                    }
+                }
+                .distinct()
+            val selected=select.selectFirst("option[selected]")?.attr("value")?.trim()?.takeIf { it.isNotBlank() }
+                ?: options.firstOrNull()
+                ?: error("无法读取当前$label")
+            val normalizedOptions=if (selected in options) options else listOf(selected) + options
+            labelMap.putIfAbsent(selected,selected)
+            return Triple(normalizedOptions,selected,labelMap.toMap())
+        }
+        val (xnmOptions,selectedXnm,xnmLabels)=parseSelect("xnm","学年")
+        val (xqmOptions,selectedXqm,xqmLabels)=parseSelect("xqm","学期")
+        return ScheduleFormSelection(selectedXnm,selectedXqm,xnmOptions,xqmOptions,xnmLabels,xqmLabels)
+    }
+
+    fun experimentScheduleParameters(
+        xnm:String,
+        xqm:String,
+        nowMillis:Long = System.currentTimeMillis(),
+    ):Map<String,String> = linkedMapOf(
+        "xnm" to xnm,
+        "xqm" to xqm,
+        "kzlx" to "ck",
+        "xsdm" to "",
+        "kclbdm" to "",
+        "kclxdm" to "",
+        "_search" to "false",
+        "nd" to nowMillis.toString(),
+        "queryModel.showCount" to "1000",
+        "queryModel.currentPage" to "1",
+        "queryModel.sortName" to "",
+        "queryModel.sortOrder" to "asc",
+        "time" to "0",
+    )
+
+    fun parseCalendarTerm(html:String):AcademicCalendarTerm? {
+        val text=Jsoup.parse(html).text()
+        val fullMatch=Regex("""(\d{4})-\d{4}\s*学年\s*([123一二三])\s*学期\s*[（(](\d{4}-\d{2}-\d{2})(?:\s*至\s*(\d{4}-\d{2}-\d{2}))?[）)]""").find(text)
+        if (fullMatch != null) {
+            val xnm=fullMatch.groupValues[1]
+            val xqm=when (fullMatch.groupValues[2]) {
+                "1","一" -> "3"
+                "2","二" -> "12"
+                "3","三" -> "16"
+                else -> null
+            }
+            val start=runCatching { LocalDate.parse(fullMatch.groupValues[3]) }.getOrNull()
+            val end=fullMatch.groupValues[4].takeIf { it.isNotBlank() }?.let { raw ->
+                runCatching { LocalDate.parse(raw) }.getOrNull()
+            }
+            if (start != null) {
+                return AcademicCalendarTerm(xnm,xqm,start,end)
+            }
+        }
+        val startOnly=Regex("""学期\s*[（(](\d{4}-\d{2}-\d{2})\s*至""").find(text)?.groupValues?.get(1)
+            ?.let { raw -> runCatching { LocalDate.parse(raw) }.getOrNull() }
+        return startOnly?.let { AcademicCalendarTerm(null,null,it,null) }
+    }
+
+    fun parseCachedScheduleTerm(body:String):Pair<String,String>? = runCatching {
+        val xsxx=JSONObject(body).optJSONObject("xsxx") ?: return null
+        val xnm=xsxx.optString("XNM").trim().takeIf { it.matches(Regex("""\d{4}""")) }
+            ?: xsxx.optString("XNMC").trim().substringBefore('-').takeIf { it.matches(Regex("""\d{4}""")) }
+            ?: return null
+        val rawXqm=xsxx.optString("XQM").trim()
+        val xqm=when {
+            rawXqm in setOf("3","12","16") -> rawXqm
+            else -> when (xsxx.optString("XQMMC").trim()) {
+                "1" -> "3"
+                "2" -> "12"
+                "3" -> "16"
+                else -> return null
+            }
+        }
+        xnm to xqm
+    }.getOrNull()
+
+    /**
+     * Prevents ZhengFang JWXT's Jan 1st default form flip (`xqm="12"`) from overwriting the
+     * ongoing first-semester schedule before the second semester actually starts.
+     */
+    fun resolveScheduleRefreshTarget(
+        form:ScheduleFormSelection,
+        calendar:AcademicCalendarTerm?,
+        cachedTerm:Pair<String,String>? = null,
+        cachedStartDate:LocalDate? = null,
+        today:LocalDate = LocalDate.now(),
+    ):ScheduleRefreshTarget {
+        fun canSelect(xnm:String,xqm:String) = xnm in form.xnmOptions && xqm in form.xqmOptions
+        fun termRank(xqm:String) = when (xqm) {
+            "3" -> 1
+            "12" -> 2
+            "16" -> 3
+            else -> 0
+        }
+        fun isFormNewerThan(xnm:String,xqm:String):Boolean {
+            val formYear=form.selectedXnm.toIntOrNull()
+            val calYear=xnm.toIntOrNull()
+            return if (formYear != null && calYear != null && formYear != calYear) {
+                formYear > calYear
+            } else {
+                form.selectedXnm == xnm && termRank(form.selectedXqm) > termRank(xqm)
+            }
+        }
+        fun calendarMatchesSelection(xnm:String,xqm:String):Boolean =
+            calendar != null &&
+                (calendar.xnm == null || calendar.xnm == xnm) &&
+                (calendar.xqm == null || calendar.xqm == xqm)
+        fun januarySafeFirstTermXnm(preferredXnm:String):String {
+            val prevYear=(today.year - 1).toString()
+            val preferredYear=preferredXnm.toIntOrNull()
+            return if (today.monthValue == 1 && preferredYear != null && preferredYear >= today.year && prevYear in form.xnmOptions) {
+                prevYear
+            } else {
+                preferredXnm
+            }
+        }
+
+        if (calendar != null && calendar.xnm != null && calendar.xqm != null) {
+            val staleCalendar=calendar.endDate != null &&
+                today.isAfter(calendar.endDate.plusWeeks(STALE_CALENDAR_GRACE_WEEKS)) &&
+                isFormNewerThan(calendar.xnm,calendar.xqm) &&
+                !(today.monthValue == 1 && form.selectedXqm == "12")
+            if (!staleCalendar) {
+                if (calendar.xqm == "3" && canSelect(calendar.xnm,"3")) {
+                    return ScheduleRefreshTarget(calendar.xnm,"3",calendar.startDate)
+                }
+                if (calendar.xqm == "12") {
+                    if (today.isBefore(calendar.startDate.minusDays(PRE_TERM_SWITCH_DAYS))) {
+                        val fallbackXnm=januarySafeFirstTermXnm(calendar.xnm)
+                        if (canSelect(fallbackXnm,"3")) {
+                            return ScheduleRefreshTarget(fallbackXnm,"3",null)
+                        }
+                    } else if (canSelect(calendar.xnm,"12")) {
+                        return ScheduleRefreshTarget(calendar.xnm,"12",calendar.startDate)
+                    }
+                }
+                if (calendar.xqm == "16") {
+                    if (today.isBefore(calendar.startDate.minusDays(PRE_TERM_SWITCH_DAYS))) {
+                        if (canSelect(calendar.xnm,"12")) {
+                            return ScheduleRefreshTarget(calendar.xnm,"12",null)
+                        }
+                    } else if (canSelect(calendar.xnm,"16")) {
+                        return ScheduleRefreshTarget(calendar.xnm,"16",calendar.startDate)
+                    }
+                }
+            }
+        }
+
+        if (calendar != null && form.selectedXqm == "12" && today.isBefore(calendar.startDate.minusDays(PRE_TERM_SWITCH_DAYS))) {
+            val fallbackXnm=januarySafeFirstTermXnm(form.selectedXnm)
+            if (canSelect(fallbackXnm,"3")) {
+                return ScheduleRefreshTarget(fallbackXnm,"3",null)
+            }
+        }
+
+        if (today.monthValue == 1) {
+            val safeXnm=januarySafeFirstTermXnm(form.selectedXnm)
+            if (form.selectedXqm == "12" && canSelect(safeXnm,"3")) {
+                return ScheduleRefreshTarget(safeXnm,"3",null)
+            }
+            if (safeXnm != form.selectedXnm && canSelect(safeXnm,form.selectedXqm)) {
+                return ScheduleRefreshTarget(safeXnm,form.selectedXqm,null)
+            }
+        }
+
+        if (form.selectedXqm == "12" &&
+            cachedTerm?.second == "3" &&
+            cachedStartDate != null &&
+            cachedStartDate.monthValue in 8..10 &&
+            today.isBefore(cachedStartDate.plusWeeks(FALL_TERM_MAX_WEEKS)) &&
+            canSelect(cachedTerm.first,"3")
+        ) {
+            return ScheduleRefreshTarget(cachedTerm.first,"3",null)
+        }
+
+        val matchedStartDate=if (calendarMatchesSelection(form.selectedXnm,form.selectedXqm)) {
+            calendar?.startDate
+        } else {
+            null
+        }
+        return ScheduleRefreshTarget(form.selectedXnm,form.selectedXqm,matchedStartDate)
     }
 }

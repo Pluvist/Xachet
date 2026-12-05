@@ -8,17 +8,17 @@ Xachet 自 **0.19.78** 起以 Kotlin / Jetpack Compose 全量重写，**0.19.82*
 
 ## 下载与安装
 
-**当前正式版：0.19.82（`versionCode 58`），要求 Android 13（API 33）及以上。**
+**当前正式版：0.19.83（`versionCode 59`），要求 Android 13（API 33）及以上。**
 
 | 架构 | 适用设备 | 下载 |
 | --- | --- | --- |
-| arm64-v8a | 绝大多数现代 Android 手机与平板 | [ARM64 APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.82/xachet-v0.19.82-arm64-v8a.apk) |
-| armeabi-v7a | 运行 Android 13+ 的 32 位 ARM 设备 | [ARM v7a APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.82/xachet-v0.19.82-armeabi-v7a.apk) |
-| x86_64 | 64 位 x86 设备或模拟器 | [x86_64 APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.82/xachet-v0.19.82-x86_64.apk) |
+| arm64-v8a | 绝大多数现代 Android 手机与平板 | [ARM64 APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.83/xachet-v0.19.83-arm64-v8a.apk) |
+| armeabi-v7a | 运行 Android 13+ 的 32 位 ARM 设备 | [ARM v7a APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.83/xachet-v0.19.83-armeabi-v7a.apk) |
+| x86_64 | 64 位 x86 设备或模拟器 | [x86_64 APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.83/xachet-v0.19.83-x86_64.apk) |
 
 - 校验和（`SHA256SUMS.txt`）与签名证书指纹（`SIGNING-CERTIFICATE.txt`）附于 [最新 Release](https://github.com/Pluvist/Xachet/releases/latest)。
-- 本版本包名为 `com.pluvist.xachet`，与 0.19.79–0.19.81 同包名同签名，可直接覆盖升级；早于 0.19.79（`com.pluvist.sachet.next`）或测试版 `.localtest` 为独立包名，不会自动迁移数据。
-- Android 12 及更早系统可使用历史版本 [0.19.77](https://github.com/Pluvist/Xachet/releases/tag/v0.19.77)。本版精简更新说明见 [发布说明](docs/releases/0.19.82.md)。
+- 本版本包名为 `com.pluvist.xachet`，与 0.19.79–0.19.82 同包名同签名，可直接覆盖升级；早于 0.19.79（`com.pluvist.sachet.next`）或测试版 `.localtest` 为独立包名，不会自动迁移数据。
+- Android 12 及更早系统可使用历史版本 [0.19.77](https://github.com/Pluvist/Xachet/releases/tag/v0.19.77)。本版精简更新说明见 [发布说明](docs/releases/0.19.83.md)。
 
 ## 核心特性
 
