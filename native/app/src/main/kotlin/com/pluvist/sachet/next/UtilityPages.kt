@@ -4,9 +4,9 @@ package com.pluvist.sachet.next
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlarmManager
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -27,7 +27,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,8 +53,6 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Science
@@ -112,8 +109,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -132,7 +133,6 @@ internal fun SettingsPage(
     var semester by remember { mutableStateOf(settings.optString("semesterStartDate").take(10)) }
     var importExperiment by remember { mutableStateOf(settings.optBoolean("isImportExperimentCourse", true)) }
     var live by remember { mutableStateOf(settings.optBoolean("isEnableCourseLiveActivity", true)) }
-    var reminders by remember { mutableStateOf(settings.optBoolean("isEnableCourseReminders", true)) }
     var theme by remember { mutableIntStateOf(settings.optInt("themeMode")) }
     var accent by remember {
         mutableStateOf(
@@ -143,49 +143,13 @@ internal fun SettingsPage(
     }
     var useDynamicColor by remember { mutableStateOf(settings.optBoolean("useDynamicColor", false)) }
     var uiScalePercent by remember { mutableIntStateOf(resolveXachetUiScalePercent(settings)) }
-    var bgConfig by remember { mutableStateOf(ScheduleBgConfig.fromSettingsJson(settings)) }
-    var editorSource by remember { mutableStateOf<Pair<Bitmap, Boolean>?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-
-    val imagePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent(),
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val decoded = withContext(Dispatchers.IO) {
-                    ScheduleGrayscaleProcessor.decodeUriDownsampled(context, uri)
-                }
-                if (decoded != null) {
-                    editorSource = decoded to true
-                } else {
-                    error = "无法读取所选图片，请尝试其他图片"
-                }
-            }
-        }
-    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) {
         scope.launch { BackgroundSetupSettings.refreshCourses(context) }
-    }
-
-    editorSource?.let { (bitmap, isNewUpload) ->
-        ScheduleBackgroundMakerDialog(
-            sourceBitmap = bitmap,
-            sourceIsNewUpload = isNewUpload,
-            initialConfig = bgConfig,
-            onPickAnotherImage = { imagePicker.launch("image/*") },
-            onDismiss = { editorSource = null },
-            onApplied = { updated ->
-                bgConfig = updated
-                editorSource = null
-                scope.launch {
-                    vm.saveSettings(updated.toSettingsMap(updated.version))
-                }
-            },
-        )
     }
 
     if (showDatePicker) {
@@ -246,7 +210,7 @@ internal fun SettingsPage(
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
+                shape = MaterialTheme.shapes.extraLarge,
             )
             ExpressiveSegmentedGroup {
                 ExpressiveSwitchRow(
@@ -264,21 +228,12 @@ internal fun SettingsPage(
             ExpressiveSegmentedGroup {
                 ExpressiveSwitchRow(
                     index = 0,
-                    count = 2,
+                    count = 1,
                     title = "课程实时活动",
                     subtitle = "上课倒计时与下一节课程信息",
                     checked = live,
                     onCheckedChange = { live = it },
                     leading = { Icon(Icons.Rounded.Timelapse, contentDescription = null) },
-                )
-                ExpressiveSwitchRow(
-                    index = 1,
-                    count = 2,
-                    title = "课前提醒",
-                    subtitle = "第 1、5 节提前 20 分钟，其他节次提前 10 分钟",
-                    checked = reminders,
-                    onCheckedChange = { reminders = it },
-                    leading = { Icon(Icons.Rounded.NotificationsActive, contentDescription = null) },
                 )
             }
 
@@ -462,166 +417,6 @@ internal fun SettingsPage(
                             uiScalePercent = XachetUiScalePresets.getOrElse(index) { DEFAULT_UI_SCALE_PERCENT }
                         },
                     )
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            Icons.Rounded.Image,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Text("课程表背景", style = MaterialTheme.typography.titleSmallEmphasized)
-                    }
-                    Text(
-                        text = "上传图片制作三阶灰度背景（背景色 - 视图栏底色 - 视图栏激活色）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    val darkBgArgb = MaterialTheme.colorScheme.surface.toArgb()
-                    val midBgArgb = MaterialTheme.colorScheme.secondaryContainer.toArgb()
-                    val lightBgArgb = MaterialTheme.colorScheme.secondary.toArgb()
-                    val bgPreviewThumb by produceState<Bitmap?>(
-                        initialValue = null,
-                        bgConfig.enabled,
-                        bgConfig.version,
-                        darkBgArgb,
-                        midBgArgb,
-                        lightBgArgb,
-                    ) {
-                        value = if (bgConfig.enabled) {
-                            withContext(Dispatchers.IO) {
-                                ScheduleGrayscaleProcessor.loadMaskBitmap(context)?.let { raw ->
-                                    ScheduleGrayscaleProcessor.colorizeThreeToneMask(
-                                        mask = raw,
-                                        darkColorArgb = darkBgArgb,
-                                        midColorArgb = midBgArgb,
-                                        lightColorArgb = lightBgArgb,
-                                    )
-                                }
-                            }
-                        } else {
-                            null
-                        }
-                    }
-
-                    if (bgConfig.enabled && bgPreviewThumb != null) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 44.dp, height = 68.dp)
-                                        .clip(MaterialTheme.shapes.medium)
-                                        .background(MaterialTheme.colorScheme.surface)
-                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium),
-                                ) {
-                                    bgPreviewThumb?.let { bmp ->
-                                        Image(
-                                            bitmap = remember(bmp) { bmp.asImageBitmap() },
-                                            contentDescription = "当前课表灰度背景缩略图",
-                                            contentScale = ContentScale.FillBounds,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    }
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = "已启用自定义三阶灰度背景",
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-                                    Text(
-                                        text = buildString {
-                                            if (bgConfig.outlineEnabled) {
-                                                append("勾线(${formatSignedPercent(bgConfig.outline)}) · ")
-                                            }
-                                            append("亮度 ${formatSignedPercent(bgConfig.brightness)}")
-                                            append(" · 对比 ${formatSignedPercent(bgConfig.contrast)}")
-                                            append(" · 锐化 ${(bgConfig.sharpen * 100f).toInt()}%")
-                                            append(" · 容差 ${formatSignedPercent(bgConfig.tolerance)}")
-                                            if (bgConfig.thresholdLow != 0f || bgConfig.thresholdHigh != 0f) {
-                                                append(" · 阈值 ${formatSignedPercent(bgConfig.thresholdLow)}/${formatSignedPercent(bgConfig.thresholdHigh)}")
-                                            }
-                                            append(" · 简化 ${(bgConfig.simplification * 100f).toInt()}%")
-                                            if (bgConfig.invert) append(" · 反相")
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FilledTonalButton(
-                                onClick = {
-                                    scope.launch {
-                                        val savedSource = withContext(Dispatchers.IO) {
-                                            ScheduleGrayscaleProcessor.loadSavedSourceBitmap(context)
-                                        }
-                                        if (savedSource != null) {
-                                            editorSource = savedSource to false
-                                        } else {
-                                            imagePicker.launch("image/*")
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                shapes = ButtonDefaults.shapes(),
-                            ) {
-                                Text("重新调整")
-                            }
-                            OutlinedButton(
-                                onClick = { imagePicker.launch("image/*") },
-                                modifier = Modifier.weight(1f),
-                                shapes = ButtonDefaults.shapes(),
-                            ) {
-                                Text("换张图片")
-                            }
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            ScheduleGrayscaleProcessor.deleteMaskAndSource(context)
-                                        }
-                                        bgConfig = bgConfig.copy(enabled = false, version = System.currentTimeMillis())
-                                        vm.saveSettings(
-                                            mapOf(
-                                                "scheduleBgEnabled" to false,
-                                                "scheduleBgVersion" to bgConfig.version,
-                                            ),
-                                        )
-                                    }
-                                },
-                            ) {
-                                Text("清除")
-                            }
-                        }
-                    } else {
-                        FilledTonalButton(
-                            onClick = { imagePicker.launch("image/*") },
-                            modifier = Modifier.fillMaxWidth(),
-                            shapes = ButtonDefaults.shapes(),
-                        ) {
-                            Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("上传图片制作灰度背景")
-                        }
-                    }
                 }
             }
 
@@ -639,7 +434,6 @@ internal fun SettingsPage(
                                     "semesterStartDate" to semester.trim(),
                                     "isImportExperimentCourse" to importExperiment,
                                     "isEnableCourseLiveActivity" to live,
-                                    "isEnableCourseReminders" to reminders,
                                     "themeMode" to theme,
                                     "themeColor" to accent.trim(),
                                     "useDynamicColor" to useDynamicColor,
@@ -647,18 +441,12 @@ internal fun SettingsPage(
                                 ),
                             )
                             if (activity != null) {
-                                if ((live || reminders) &&
+                                if (live &&
                                     context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                                 ) {
                                     BackgroundSetupSettings.requestNotifications(activity) {
                                         permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
-                                } else if (reminders &&
-                                    !runCatching {
-                                        context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
-                                    }.getOrDefault(false)
-                                ) {
-                                    BackgroundSetupSettings.open(activity, "exactAlarms")
                                 }
                             }
                             onBack()
@@ -689,7 +477,6 @@ internal fun DataPage(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var importKind by remember { mutableStateOf("schedule") }
     var showAcademicImport by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -736,13 +523,8 @@ internal fun DataPage(
                             reader.readText()
                         } ?: error("无法打开文件")
                     }
-                    if (importKind == "colors") {
-                        vm.importColors(body)
-                        statusMessage = "已导入课程配色方案"
-                    } else {
-                        vm.importSchedule(body)
-                        statusMessage = "已导入课表数据"
-                    }
+                    vm.importSchedule(body)
+                    statusMessage = "已导入课表数据"
                     error = null
                 } catch (e: CancellationException) {
                     throw e
@@ -792,7 +574,7 @@ internal fun DataPage(
             ExpressiveSegmentedGroup {
                 ExpressiveSegmentedActionRow(
                     index = 0,
-                    count = 4,
+                    count = 3,
                     title = "从教务系统导入课表",
                     subtitle = "选择学年学期，可同时导入实验课表（不含大物实验）",
                     leading = { Icon(Icons.Rounded.Sync, contentDescription = null) },
@@ -800,29 +582,17 @@ internal fun DataPage(
                 )
                 ExpressiveSegmentedActionRow(
                     index = 1,
-                    count = 4,
+                    count = 3,
                     title = "导入课表 JSON",
                     subtitle = "支持原 Sachet 课表与教务原始数据",
                     leading = { Icon(Icons.Rounded.UploadFile, contentDescription = null) },
                     onClick = {
-                        importKind = "schedule"
                         importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
                     },
                 )
                 ExpressiveSegmentedActionRow(
                     index = 2,
-                    count = 4,
-                    title = "导入课程配色",
-                    subtitle = "兼容原 Sachet 配色 JSON",
-                    leading = { Icon(Icons.Rounded.Palette, contentDescription = null) },
-                    onClick = {
-                        importKind = "colors"
-                        importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-                    },
-                )
-                ExpressiveSegmentedActionRow(
-                    index = 3,
-                    count = 4,
+                    count = 3,
                     title = "导出到日历",
                     subtitle = "按教学楼真实作息生成 ICS",
                     leading = { Icon(Icons.Rounded.Download, contentDescription = null) },
@@ -1026,6 +796,7 @@ private fun AcademicScheduleImportDialog(
 }
 
 private enum class TranscriptView { FORM, PDF }
+private val TranscriptPreviewDispatcher = Dispatchers.IO.limitedParallelism(1)
 
 @Composable
 internal fun TranscriptPage(
@@ -1034,6 +805,7 @@ internal fun TranscriptPage(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
 
     var view by remember { mutableStateOf(TranscriptView.FORM) }
     var types by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
@@ -1106,7 +878,7 @@ internal fun TranscriptPage(
                         renderRequest++
                     }
                 val pages = indexedPages?.takeIf { indexedFile == pdf }
-                    ?: withContext(Dispatchers.IO) { TranscriptPdfSearch.index(context, pdf) }.also {
+                    ?: withContext(Dispatchers.IO) { context.readTranscriptPages(pdf) }.also {
                         indexedFile = pdf
                         indexedPages = it
                     }
@@ -1122,39 +894,51 @@ internal fun TranscriptPage(
         }
     }
 
-    val bitmap by produceState<Bitmap?>(null, file, page, renderRequest, view) {
+    val bitmap by produceState<Bitmap?>(null, file, page, renderRequest, view, lifecycle) {
         if (view != TranscriptView.PDF || file == null) {
             value = null
             return@produceState
         }
         val pdf = file ?: return@produceState
-        rendering = true
-        try {
-            val (image, count) = withContext(Dispatchers.IO) {
-                ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-                    PdfRenderer(descriptor).use { renderer ->
-                        require(renderer.pageCount > 0) { "成绩单没有可显示的页面" }
-                        val rendered = renderer.openPage(page.coerceIn(0, renderer.pageCount - 1)).use { source ->
-                            Bitmap.createBitmap(
-                                1080,
-                                (1080f * source.height / source.width).toInt().coerceAtLeast(1),
-                                Bitmap.Config.ARGB_8888,
-                            ).also { bmp ->
-                                source.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            rendering = true
+            error = null
+            try {
+                val requestedPage = page
+                val (image, count) = withContext(TranscriptPreviewDispatcher) {
+                    ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                        PdfRenderer(descriptor).use { renderer ->
+                            require(renderer.pageCount > 0) { "成绩单没有可显示的页面" }
+                            val rendered = renderer.openPage(requestedPage.coerceIn(0, renderer.pageCount - 1)).use { source ->
+                                val scale = minOf(1080f / source.width, 2048f / source.height)
+                                val transform = Matrix().apply { setScale(scale, scale) }
+                                Bitmap.createBitmap(
+                                    (scale * source.width).toInt().coerceAtLeast(1),
+                                    (scale * source.height).toInt().coerceAtLeast(1),
+                                    Bitmap.Config.ARGB_8888,
+                                ).also { bmp ->
+                                    bmp.eraseColor(android.graphics.Color.WHITE)
+                                    source.render(bmp, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                }
                             }
+                            rendered to renderer.pageCount
                         }
-                        rendered to renderer.pageCount
                     }
                 }
+                pageCount = count
+                value = image
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message
+            } finally {
+                rendering = false
             }
-            pageCount = count
-            value = image
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            error = e.message
-        } finally {
-            rendering = false
+            try {
+                awaitCancellation()
+            } finally {
+                value = null
+            }
         }
     }
 
@@ -1385,11 +1169,11 @@ internal fun TranscriptPage(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.extraLarge,
                                 colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    containerColor = Color.White,
                                 ),
                             ) {
                                 Image(
-                                    bitmap = image.asImageBitmap(),
+                                    bitmap = remember(image) { image.asImageBitmap() },
                                     contentDescription = "成绩单第${page + 1}页",
                                     modifier = Modifier
                                         .fillMaxWidth()

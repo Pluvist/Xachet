@@ -238,45 +238,48 @@ internal fun FileManagerPage(
                 OutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
+                    readOnly = activeFile.kind == "colors",
                     label = { Text("JSON 内容") },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 240.dp, max = 440.dp),
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.extraLarge,
                 )
 
-                Button(
-                    onClick = {
-                        scope.launch {
-                            loadingFiles = true
-                            try {
-                                vm.repository.writeManagedFile(activeFile, body)
-                                files = vm.repository.managedFiles()
-                                vm.reloadLocal()
-                                selected = null
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                error = e.message
-                            } finally {
-                                loadingFiles = false
+                if (activeFile.kind != "colors") {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                loadingFiles = true
+                                try {
+                                    vm.repository.writeManagedFile(activeFile, body)
+                                    files = vm.repository.managedFiles()
+                                    vm.reloadLocal()
+                                    selected = null
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    error = e.message
+                                } finally {
+                                    loadingFiles = false
+                                }
                             }
-                        }
-                    },
-                    enabled = !loadingFiles,
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("保存修改")
+                        },
+                        enabled = !loadingFiles,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("保存修改")
+                    }
                 }
 
-                if (activeFile.kind in setOf("schedule", "colors")) {
+                if (activeFile.kind == "schedule") {
                     OutlinedButton(
                         onClick = {
-                            if (activeFile.kind == "schedule") vm.importSchedule(body) else vm.importColors(body)
+                            vm.importSchedule(body)
                             selected = null
                         },
                         enabled = !loadingFiles,

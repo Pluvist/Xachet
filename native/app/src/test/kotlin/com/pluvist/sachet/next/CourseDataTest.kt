@@ -5,6 +5,20 @@ import org.junit.Test
 import java.time.*
 
 class CourseDataTest {
+    @Test fun customWeekInputAcceptsMixedSeparatorsAndInclusiveRanges() {
+        assertEquals(
+            setOf(1, 2, 3, 5, 7, 8, 9, 59, 60),
+            CustomCourseCodec.parseWeekInput(" 1~3，5, 7 - 9， 59～60, 2 "),
+        )
+        assertEquals(setOf(11), CustomCourseCodec.parseWeekInput("11"))
+    }
+
+    @Test fun customWeekInputRejectsIncompleteOrOutOfRangeValues() {
+        for (invalid in listOf("", "1,", "1,,2", "3-1", "0,2", "60~61", "1/2", "1~", "2--5")) {
+            assertEquals(invalid, null, CustomCourseCodec.parseWeekInput(invalid))
+        }
+    }
+
     private val zone = ZoneId.of("Asia/Shanghai")
     private val semester = LocalDate.of(2026, 10, 26)
     private val course = Course("1", "高等数学", "逸夫楼101", "教师", 1, 1, 2, setOf(1,2))
@@ -76,7 +90,7 @@ class CourseDataTest {
         assertEquals("自定义实验课", duringClass.current?.course?.title)
         assertEquals("逸夫楼305", duringClass.current?.course?.place)
 
-        // Feeds Live Activity & Reminders pipeline via remainingTerm -> LiveLesson -> CourseReminderPlan
+        // Feeds the live activity pipeline via remainingTerm -> LiveLesson
         val remaining = CourseClock.remainingTerm(listOf(roundTrip), semester, semester, zone)
         val liveLessons = remaining.map {
             LiveLesson(it.course.title, it.course.place, it.start.toEpochMilli(), it.end.toEpochMilli(), it.section, it.course.id)
@@ -84,7 +98,6 @@ class CourseDataTest {
         val state = CourseTimeline.resolve(now("10:45:00").toEpochMilli(), liveLessons, java.util.TimeZone.getTimeZone(zone))
         assertEquals(LiveCoursePhase.IN_CLASS, state.phase)
         assertEquals("自定义实验课", state.current?.title)
-        assertEquals(4, CourseReminderPlan.events(liveLessons).size)
     }
 
     @Test fun experimentServerParserHandlesUpstreamFormatsAndEdgeCases() {
@@ -228,7 +241,6 @@ class CourseDataTest {
         val liveLessons = remaining.map {
             LiveLesson(it.course.title, it.course.place, it.start.toEpochMilli(), it.end.toEpochMilli(), it.section, it.course.id)
         }
-        assertEquals(2, CourseReminderPlan.events(liveLessons).size)
 
         // Upstream Sachet v0.12.0 legacy array JSON compatibility
         val legacyJson = """[[{"item":1,"title":"旧版实验","instructor":"陈老师","place":"南山实验室","length":2,"weeks":[2],"isExperimentCourse":true,"experimentName":"实验一","experimentGroupName":"甲组"}],[]]"""

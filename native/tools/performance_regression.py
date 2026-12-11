@@ -48,7 +48,7 @@ try:
         # Toolbar bounds have been checked against a fresh UIAutomator tree.
         tap(835, 225)
         time.sleep(1)
-        require_text('月视图')
+        require_text('学期视图')
         adb('shell', 'input', 'keyevent', 4)
         time.sleep(1)
         def regular():

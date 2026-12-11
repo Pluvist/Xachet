@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1148,12 +1149,7 @@ internal fun HomeQuickLaunchDock(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    AppIconBadge(
-                        key = item.key,
-                        size = 32.dp,
-                        iconSize = 16.dp,
-                        useExpressivePolygon = true,
-                    )
+                    HomeFeatureIcon(item.key, slotSize = 32.dp, iconSize = 20.dp)
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = shortLabel,
@@ -1261,12 +1257,7 @@ internal fun HomeAcademicWorkspace(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            AppIconBadge(
-                                key = item.key,
-                                size = 36.dp,
-                                iconSize = 18.dp,
-                                useExpressivePolygon = true,
-                            )
+                            HomeFeatureIcon(item.key, slotSize = 36.dp, iconSize = 22.dp)
                             Text(
                                 text = item.title,
                                 style = MaterialTheme.typography.titleSmallEmphasized,
@@ -1321,12 +1312,7 @@ private fun AcademicSpotlightCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AppIconBadge(
-                    key = feature.key,
-                    size = 40.dp,
-                    iconSize = 20.dp,
-                    useExpressivePolygon = true,
-                )
+                HomeFeatureIcon(feature.key, slotSize = 40.dp, iconSize = 24.dp)
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
@@ -1351,6 +1337,22 @@ private fun AcademicSpotlightCard(
             }
         }
     }
+}
+
+@Composable
+private fun HomeFeatureIcon(
+    key: String,
+    slotSize: Dp,
+    iconSize: Dp,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val tint = if (scheme.surface.luminance() < 0.5f) scheme.primary else scheme.onPrimaryContainer
+    Icon(
+        imageVector = appIcon(key),
+        contentDescription = null,
+        modifier = Modifier.size(slotSize).padding((slotSize - iconSize) / 2),
+        tint = tint,
+    )
 }
 
 /** Compact sculpted portal card keeping all campus web shortcuts readable with zero title truncation. */

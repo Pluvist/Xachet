@@ -68,11 +68,16 @@ object CourseTimeline {
 
     fun nextWake(now: Long, lessons: List<LiveLesson>, state: LiveCourseState,
         dismissed: Boolean = false, zone: TimeZone = TimeZone.getDefault()): Long? {
-        val futureDay = lessons.filter { it.start >= state.tomorrow && it.end > it.start }
-            .minByOrNull { it.start }?.let { dayStart(it.start, zone) }
-        if (dismissed || state.phase == LiveCoursePhase.NONE) return futureDay
+        if (dismissed || state.phase == LiveCoursePhase.NONE) {
+            return lessons.asSequence().filter { it.start >= state.tomorrow && it.end > it.start }
+                .minByOrNull { it.start }?.let { dayStart(it.start, zone) }
+        }
         if (state.phase == LiveCoursePhase.COMPLETED) return state.tomorrow
-        val boundary = state.today.flatMap { listOf(it.start, it.end) }.filter { it > now }.minOrNull()
+        var boundary = state.tomorrow
+        for (lesson in state.today) {
+            if (lesson.start > now) boundary = minOf(boundary, lesson.start)
+            if (lesson.end > now) boundary = minOf(boundary, lesson.end)
+        }
         val promoteAt = if (promote(state, now)) null else
             state.next?.start?.minus(30*60_000L)?.takeIf { it > now }
         val fiveMinAt = if (state.phase == LiveCoursePhase.WAITING) {
@@ -80,7 +85,7 @@ object CourseTimeline {
         } else {
             null
         }
-        return listOfNotNull(boundary, promoteAt, fiveMinAt, state.tomorrow).minOrNull()
+        return minOf(boundary, promoteAt ?: boundary, fiveMinAt ?: boundary)
     }
 
     fun present(
@@ -118,7 +123,7 @@ object CourseTimeline {
             return CourseLivePresentation(
                 title = "${next.title} · $remainingText",
                 content = "上课地点：$placeText",
-                shortText = if (withinFiveMin) remainingText else placeText,
+                shortText = if (withinFiveMin) remainingText else compactPlace(placeText),
                 hasProgress = false,
                 requestPromoted = canPromote,
                 ongoing = true,
@@ -142,12 +147,30 @@ object CourseTimeline {
             else String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
     }
 
-    fun compactPlace(place: String): String = when {
-        place.contains("信息科技") -> "信科"
-        place.contains("逸夫") -> "逸夫"
-        place.contains("第三教学") || place.contains("教三") -> "教三"
-        place.contains("第二教学") || place.contains("教二") -> "教二"
-        place.contains("第一教学") || place.contains("一教") -> "一教"
-        else -> place.trim().take(2)
+    private const val COMPACT_PLACE_LIMIT = 6
+    private val roomSuffix = Regex("""([A-Za-z]?-?\d[A-Za-z0-9-]*)(?:教室|室)?$""")
+    private val abbreviatedBuildings = listOf(
+        "信息科技大楼" to "信科楼",
+        "第一教学楼" to "一教楼",
+        "第二教学楼" to "二教楼",
+        "第三教学楼" to "三教楼",
+        "兴湘教学楼" to "兴湘楼",
+        "北山教学楼" to "北山楼",
+        "化学化工大楼" to "化工楼",
+        "经济管理大楼" to "经管楼",
+        "经管大楼" to "经管楼",
+    )
+
+    fun compactPlace(place: String): String {
+        val trimmed = place.trim()
+        if (trimmed.length <= COMPACT_PLACE_LIMIT) return trimmed
+        val location = trimmed.filterNot(Char::isWhitespace)
+        if (location.length <= COMPACT_PLACE_LIMIT) return location
+        val suffix = roomSuffix.find(location)
+        val room = suffix?.groupValues?.get(1).orEmpty().takeLast(COMPACT_PLACE_LIMIT)
+        val building = if (suffix == null) location else location.substring(0, suffix.range.first)
+        val abbreviation = abbreviatedBuildings.firstOrNull { (fullName, _) -> fullName in building }
+            ?.second ?: building
+        return abbreviation.take(COMPACT_PLACE_LIMIT - room.length).trimEnd(Char::isHighSurrogate) + room
     }
 }

@@ -36,12 +36,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -469,34 +468,33 @@ internal fun QueryPage(
         }
     }
 
+    if (examMenuExpanded) {
+        ExpressiveChoiceSheet(
+            title = "考试操作",
+            options = listOf("filter" to "筛选学年与学期", "export" to "导出考试日历"),
+            selectedKey = null,
+            isOptionEnabled = { it != "export" || !rows.isNullOrEmpty() },
+            optionIcon = { key ->
+                when (key) {
+                    "filter" -> Icons.Rounded.FilterList
+                    "export" -> Icons.Rounded.Download
+                    else -> null
+                }
+            },
+            onSelect = { (action, _) ->
+                if (action == "filter") screen = AcademicQueryScreen.Form
+                else exporter.launch("Xachet-Exams.ics")
+            },
+            onDismiss = { examMenuExpanded = false },
+        )
+    }
     val topActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
         if (feature.key == "exams") {
-            Box {
-                IconButton(onClick = { examMenuExpanded = true }) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "更多考试操作")
-                }
-                DropdownMenu(
-                    expanded = examMenuExpanded,
-                    onDismissRequest = { examMenuExpanded = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("筛选学年与学期") },
-                        leadingIcon = { Icon(Icons.Rounded.FilterList, contentDescription = null) },
-                        onClick = {
-                            examMenuExpanded = false
-                            screen = AcademicQueryScreen.Form
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("导出考试日历") },
-                        leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                        enabled = !rows.isNullOrEmpty(),
-                        onClick = {
-                            examMenuExpanded = false
-                            exporter.launch("Xachet-Exams.ics")
-                        },
-                    )
-                }
+            IconButton(
+                onClick = { examMenuExpanded = true },
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(Icons.Rounded.MoreVert, contentDescription = "更多考试操作")
             }
         }
     }
@@ -883,7 +881,7 @@ private fun ClassroomExtraFieldsCard(
                     label = { Text(label) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.extraLarge,
                 )
             }
 
@@ -910,7 +908,7 @@ private fun ClassroomExtraFieldsCard(
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.extraLarge,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AssistChip(
@@ -941,7 +939,7 @@ private fun ClassroomExtraFieldsCard(
                         label = { Text(label) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
+                        shape = MaterialTheme.shapes.extraLarge,
                     )
                 }
             }

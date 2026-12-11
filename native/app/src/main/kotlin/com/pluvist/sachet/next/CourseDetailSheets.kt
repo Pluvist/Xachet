@@ -51,6 +51,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -477,6 +478,7 @@ internal fun CourseLessonCenteredCard(
                 }
                 FilledTonalIconButton(
                     onClick = onBack,
+                    shapes = IconButtonDefaults.shapes(),
                     modifier = Modifier.size(38.dp),
                 ) {
                     Icon(
@@ -630,6 +632,7 @@ internal fun CourseLessonCenteredCard(
                         if (onUpdateCustomCourse != null) {
                             FilledTonalButton(
                                 onClick = { showEditCustomSheet = true },
+                                shapes = ButtonDefaults.shapes(),
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -640,6 +643,7 @@ internal fun CourseLessonCenteredCard(
                         if (onDeleteCustomCourse != null) {
                             FilledTonalButton(
                                 onClick = onDeleteCustomCourse,
+                                shapes = ButtonDefaults.shapes(),
                                 colors = ButtonDefaults.filledTonalButtonColors(
                                     containerColor = MaterialTheme.colorScheme.errorContainer,
                                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -671,9 +675,9 @@ internal fun CourseLessonCenteredCard(
             } else {
                 null
             },
-            onConfirm = { updated ->
+            onConfirm = { updated, complete ->
                 onUpdateCustomCourse(updated)
-                showEditCustomSheet = false
+                complete(null)
             },
         )
     }

@@ -16,6 +16,18 @@ class CourseTimelineTest {
     private val lessons get() = listOf(afternoon, second, first)
     private fun state(time: String, source: List<LiveLesson> = lessons) = CourseTimeline.resolve(t(time), source, zone)
 
+    @Test fun lessonParserPreservesSectionAndSkipsCorruptRows() {
+        val lessons = org.json.JSONArray()
+            .put(org.json.JSONObject().put("title", "数学").put("place", "")
+                .put("start", t("08:00")).put("end", t("08:45")).put("section", 1).put("group", "math"))
+            .put(org.json.JSONObject().put("title", "坏").put("start", t("10:20")).put("end", t("10:10")))
+            .put("not a lesson")
+        val parsed = CourseTimeline.lessons(org.json.JSONObject().put("lessons", lessons)).single()
+        assertEquals(1, parsed.section)
+        assertEquals("math", parsed.group)
+        assertEquals("地点待确认", parsed.place)
+    }
+
     @Test fun emptyDayNeverProducesAnActivityEvenWithFutureCachedCourses() {
         val tomorrow = LiveLesson("明天", "教三", at("2026-10-17 08:00"), at("2026-10-17 08:45"))
         val empty = state("12:00", listOf(tomorrow))
@@ -101,7 +113,7 @@ class CourseTimelineTest {
         val longBreak = CourseTimeline.present(state("10:00"), t("10:00"), focusLiveActive = false)
         assertEquals("物理 · 04:00:00", longBreak.title)
         assertEquals("上课地点：第一教学楼102", longBreak.content)
-        assertEquals("第一教学楼102", longBreak.shortText)
+        assertEquals("一教楼102", longBreak.shortText)
         assertFalse(longBreak.hasProgress)
         assertTrue(longBreak.requestPromoted)
 
@@ -144,10 +156,14 @@ class CourseTimelineTest {
     }
 
     @Test fun compactChipRetainsTimeAndRecognizableBuildingName() {
-        assertEquals("信科", CourseTimeline.compactPlace("信息科技大楼204"))
-        assertEquals("逸夫", CourseTimeline.compactPlace("逸夫楼201"))
-        assertEquals("教三", CourseTimeline.compactPlace("第三教学楼217"))
-        assertEquals("一教", CourseTimeline.compactPlace("第一教学楼102"))
-        assertEquals("体育", CourseTimeline.compactPlace("  体育馆  "))
+        assertEquals("信科楼204", CourseTimeline.compactPlace("信息科技大楼204"))
+        assertEquals("逸夫楼201", CourseTimeline.compactPlace("逸夫楼201"))
+        assertEquals("三教楼217", CourseTimeline.compactPlace("第三教学楼217"))
+        assertEquals("一教楼102", CourseTimeline.compactPlace("第一教学楼102"))
+        assertEquals("体育馆", CourseTimeline.compactPlace("  体育馆  "))
+        assertEquals("信科B204", CourseTimeline.compactPlace("信息科技大楼 B204"))
+        assertEquals("研创1203", CourseTimeline.compactPlace("研创新实验大楼1203"))
+        assertEquals("123456", CourseTimeline.compactPlace("信息科技大楼123456"))
+        assertEquals("信科楼204", CourseTimeline.compactPlace("信息科技大楼 204室"))
     }
 }

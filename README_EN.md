@@ -2,23 +2,21 @@
 
 A native Android academic & focus companion for Xiangtan University, forked from [Sachet](https://github.com/wyvern1723/sachet) and maintained by **Pluvist**. Thanks to upstream author **wyvern1723** and contributors.
 
-Written in native **Kotlin / Jetpack Compose** since `0.19.78`, and redesigned in **0.19.82** around **Material 3 Expressive** with a new flat geometric sachet app icon, staggered campus timetables, custom course management, built-in Tomato Pomodoro & Long Timer, Live Activities, and Expressive home-screen widgets.
+Xachet uses **Kotlin / Jetpack Compose** and **Material 3 Expressive** for staggered campus timetables, custom courses, academic queries, focus timers, Live Activities, and home-screen widgets.
 
-[中文](README.md) · [Build instructions](README_DEV.md) · [Changelog](CHANGELOG.md) · [Release notes](docs/releases/0.19.83.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[中文](README.md) · [Build instructions](README_DEV.md) · [Changelog](CHANGELOG.md) · [Release notes](docs/releases/0.19.84.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Download
 
-**Current release: 0.19.83 (`versionCode 59`), requires Android 13 (API 33) or later.**
+**Xachet 0.19.84 (`versionCode 60`)** supports Android 13 (API 33) and later. Phones, tablets, and emulators use the same installer. [Download the universal APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.84/xachet-v0.19.84-universal.apk)
 
-- [ARM64 APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.83/xachet-v0.19.83-arm64-v8a.apk)
-- [ARM v7a APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.83/xachet-v0.19.83-armeabi-v7a.apk)
-- [x86_64 APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.83/xachet-v0.19.83-x86_64.apk)
+The official APK updates versions 0.19.79 through 0.19.83 in place. The latest release includes the SHA-256 checksum and signing certificate fingerprint. [Release assets](https://github.com/Pluvist/Xachet/releases/latest)
 
-Checksums (`SHA256SUMS.txt`) and the signing certificate fingerprint (`SIGNING-CERTIFICATE.txt`) are attached to the [latest release](https://github.com/Pluvist/Xachet/releases/latest). `0.19.83` uses `com.pluvist.xachet` with the same signing key as `0.19.79–0.19.82` and installs cleanly over them. For Android 12 or earlier, use [0.19.77](https://github.com/Pluvist/Xachet/releases/tag/v0.19.77).
+For Android 12 or earlier, use [0.19.77](https://github.com/Pluvist/Xachet/releases/tag/v0.19.77).
 
 ## Highlights
 
-- **Material 3 Expressive UI & New Icon**: Pure-flat Google-palette sachet icon with an arched Xiangtan University ribbon on `#FFFFFF` (with Android 13+ monochrome support), `Google Sans Flex` + `MiSans` variable typography, and expressive shape/spring motion.
+- **Material 3 Expressive UI & App Icon**: The welcome screen's graduation cap in Xiangshui Blue on a white background, with Android 13+ monochrome support, `Google Sans Flex` with device-provided CJK fonts, and expressive shape/spring motion.
 - **Themes & UI Scaling**: Built-in **Shaofeng Red** (`#9F181E`), **Xiangshui Blue** (`#014190`), and **Legacy** (`#F5ABB9` / `#5BCFFA`) color presets, Android 12+ wallpaper dynamic color, light/dark modes, and `90% / 100% / 110% / 120%` global UI scaling (defaults to `110%`).
 - **Staggered Timetable & Custom Courses**: Automatically shifts sections 1–8 by +10 minutes for Yifu and Information Technology buildings, adds/edits/deletes custom courses, auto-scrolls to the current/next class, hides instructors for denser cards with per-scale font maximization, and animates "Back to this week" with overlapping per-character bounce.
 - **Tomato Focus & Long Timer**: Built-in Pomodoro cycle and forward long timer, next-class info bar, focus statistics (daily goals, trends, peak hours), and long-press bottom timer button for a quick-start floating menu and empty-classroom shortcut.

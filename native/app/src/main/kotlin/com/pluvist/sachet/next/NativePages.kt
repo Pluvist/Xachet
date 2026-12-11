@@ -38,10 +38,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Timelapse
@@ -140,7 +138,6 @@ private val campusLinks = listOf(
     HomeFeature("devices", "校园网自助服务系统", "https://zz.xtu.edu.cn"),
     HomeFeature("portal", "信息门户", "https://portal2020.xtu.edu.cn/cas/login"),
     HomeFeature("website", "新教务系统", "https://jw.xtu.edu.cn/jwglxt/"),
-    HomeFeature("portal", "旧教务系统", "https://jwxt.xtu.edu.cn/jsxsd/"),
 )
 
 @Composable
@@ -158,7 +155,7 @@ internal fun HomePage(
     val todayText = remember { LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日 EEEE")) }
     val primaryPortals = remember { listOf(5 to campusLinks[5], 4 to campusLinks[4]) }
     val secondaryPortals = remember {
-        listOf(0, 2, 1, 6, 3).map { idx -> idx to campusLinks[idx] }
+        listOf(0, 2, 1, 3).map { idx -> idx to campusLinks[idx] }
     }
     val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
     val compactBarPx = with(density) { 64.dp.toPx() }
@@ -735,7 +732,7 @@ internal fun LoginPage(
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
+                        shape = MaterialTheme.shapes.extraLarge,
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -747,7 +744,7 @@ internal fun LoginPage(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.large,
+                            shape = MaterialTheme.shapes.extraLarge,
                         )
                         OutlinedTextField(
                             value = password,
@@ -765,7 +762,7 @@ internal fun LoginPage(
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.large,
+                            shape = MaterialTheme.shapes.extraLarge,
                         )
                         ExpressiveSegmentedGroup {
                             ExpressiveSwitchRow(
@@ -823,7 +820,6 @@ internal fun PermissionPage(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val status by rememberBackgroundSetupStatus()
     val live = status["live"] as? Map<*, *>
-    val reminders = status["reminders"] as? Map<*, *>
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -872,28 +868,6 @@ internal fun PermissionPage(onBack: () -> Unit) {
             onClick = { activity?.let { BackgroundSetupSettings.open(it, "live") } },
         ),
         PermissionRowItem(
-            icon = Icons.Rounded.NotificationsActive,
-            title = "课前提醒通知",
-            statusText = when {
-                status.isEmpty() -> "正在读取"
-                reminders?.get("notifications") == true -> "已允许"
-                else -> "未允许"
-            },
-            granted = reminders?.get("notifications") == true,
-            onClick = { activity?.let { BackgroundSetupSettings.open(it, "reminders") } },
-        ),
-        PermissionRowItem(
-            icon = Icons.Rounded.Alarm,
-            title = "准时提醒",
-            statusText = when {
-                status.isEmpty() -> "正在读取"
-                live?.get("exactAlarms") == true -> "已允许"
-                else -> "未允许，提醒可能延迟"
-            },
-            granted = live?.get("exactAlarms") == true,
-            onClick = { activity?.let { BackgroundSetupSettings.open(it, "exactAlarms") } },
-        ),
-        PermissionRowItem(
             icon = Icons.Rounded.BatteryChargingFull,
             title = "后台运行",
             statusText = when {
@@ -915,7 +889,7 @@ internal fun PermissionPage(onBack: () -> Unit) {
 
     ExpressiveSubPageScaffold(
         title = "后台与通知",
-        subtitle = "保障实时活动与课前准时提醒",
+        subtitle = "管理课程实时活动与后台权限",
         onBack = onBack,
     ) { padding ->
         Column(
@@ -966,9 +940,6 @@ internal fun PermissionPage(onBack: () -> Unit) {
                     )
                 }
             }
-            ExpressiveMessageBanner(
-                message = "课前提醒：第 1、5 节提前 20 分钟，其他节次提前 10 分钟。准时提醒权限关闭时，系统可能延迟通知；可在设置中独立关闭课前提醒。",
-            )
         }
     }
 }

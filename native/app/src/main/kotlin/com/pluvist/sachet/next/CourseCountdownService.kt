@@ -13,13 +13,18 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+/** Serial course work needs a worker only while events are arriving. */
+internal fun newCourseWorker() = ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS, LinkedBlockingQueue())
 
 /** Keeps the live course notification title, progress bar, and short badge current while a lesson or promoted break is active. */
 class CourseCountdownService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var deadline = 0L
-    private var lessons: List<LiveLesson> = emptyList()
+    private var countdownState: LiveCourseState? = null
     private val notificationManager by lazy {
         getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
     }
@@ -33,25 +38,13 @@ class CourseCountdownService : Service() {
     private val tick = object : Runnable {
         override fun run() {
             val now = System.currentTimeMillis()
+            val state = countdownState ?: return
             if (deadline <= now) {
                 handler.removeCallbacks(this)
                 val app = applicationContext
                 worker.execute { CourseLiveActivity.refresh(app) }
                 return
             }
-            val state = CourseTimeline.resolve(now, lessons)
-            val currentDeadline = when {
-                state.phase == LiveCoursePhase.IN_CLASS -> state.current?.end ?: 0L
-                state.phase == LiveCoursePhase.WAITING && CourseTimeline.promote(state, now) -> state.next?.start ?: 0L
-                else -> 0L
-            }
-            if (currentDeadline <= now) {
-                handler.removeCallbacks(this)
-                val app = applicationContext
-                worker.execute { CourseLiveActivity.refresh(app) }
-                return
-            }
-            deadline = currentDeadline
             val interactive = powerManager?.isInteractive != false
             if (interactive) {
                 val updated = CourseLiveActivity.buildNotificationBuilder(this@CourseCountdownService, state, now).build()
@@ -88,13 +81,10 @@ class CourseCountdownService : Service() {
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val now = System.currentTimeMillis()
-        val resolvedDeadline = CourseLiveActivity.activeDeadline(this)
-        val parsedLessons = CourseTimeline.lessons(CourseLiveActivity.data(this))
-        val state = CourseTimeline.resolve(now, parsedLessons)
-        val valid = resolvedDeadline != null && resolvedDeadline > now &&
-            (state.phase == LiveCoursePhase.IN_CLASS || (state.phase == LiveCoursePhase.WAITING && CourseTimeline.promote(state, now)))
+        val state = CourseLiveActivity.activeCountdownState(this, now)
+        val resolvedDeadline = state?.current?.end ?: state?.next?.start ?: 0L
 
-        if (!valid) {
+        if (state == null || resolvedDeadline <= now) {
             // Android 12+ throws ForegroundServiceDidNotStartInTimeException if stopSelf() is called
             // after startForegroundService() without first invoking startForeground().
             if (enterForeground(CourseLiveActivity.buildFallbackForegroundNotification(this))) {
@@ -109,7 +99,8 @@ class CourseCountdownService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        lessons = parsedLessons
+        // Refresh provides a new snapshot at timetable, clock and course boundaries.
+        countdownState = state
         deadline = resolvedDeadline
         schedule()
         return START_NOT_STICKY
@@ -124,5 +115,5 @@ class CourseCountdownService : Service() {
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null
-    companion object { private val worker = Executors.newSingleThreadExecutor() }
+    companion object { private val worker = newCourseWorker() }
 }

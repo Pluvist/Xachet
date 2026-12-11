@@ -11,6 +11,7 @@
 ## Google Sans Flex 字体
 
 - 文件：`native/app/src/main/res/font/google_sans_flex_vf.ttf`
+- Android 字体由原版 Google Sans Flex（SHA-256 `a9ac770798857d5e8ac593ced42b22e40a7c08cec98319f92b0eccc2783a77ba`）使用 fontTools 4.66.1 生成，保留全部字形和 OpenType 排版特性。重建命令为 `fonttools varLib.instancer original.ttf opsz=10:72 wdth=54:138 wght=300:950 ROND=0:88 slnt=-8:0 --no-recalc-timestamp -o google_sans_flex_vf.ttf`。这些区间覆盖界面字体、课表画布和专注计时数字使用的轴值。
 - 来源：https://github.com/google/fonts / https://github.com/googlefonts/googlesans-flex
 - 许可证：SIL Open Font License 1.1，全文见 [GoogleSansFlex-LICENSE](native/app/src/main/assets/legal/GoogleSansFlex-LICENSE) 并内置于应用关于页面法律资产中。
 
@@ -62,4 +63,4 @@ Flutter 及 pubspec.yaml 中的依赖遵循各自许可证；Flutter 构建生�
 
 Page motion is adapted from Nevodev/Cresto (Apache-2.0), revision 74564563a686106d76d7d9a403dd994a4fbcb6a7. The former Cresto-based guide was replaced by the HyperCeiler adaptation on 2026-11-07; existing application/tab motion remains. See third_party/cresto/SOURCES.md and LICENSE. The app includes the Apache license and credits in About.
 
-This application uses MiSans fonts. Copyright © 2020–2025 Beijing Xiaomi Mobile Software Co., Ltd. All Rights Reserved. The unmodified official MiSansVF.ttf (4.009) is included as an app resource under Xiaomi's MiSans Font Intellectual Property License Agreement, not the application's source license. The license is retained in third_party/misans/LICENSE.pdf and app legal assets. Source, checksum and weight-axis details: third_party/misans/SOURCES.md. The About page explicitly credits MiSans.
+When the device provides MiSans VF as a system font, Xachet uses it for CJK fallback. MiSans fonts are copyright © 2020–2025 Beijing Xiaomi Mobile Software Co., Ltd. All Rights Reserved. The license and source information for the font shipped in prior Xachet builds are retained in `third_party/misans/`. The About page credits MiSans.

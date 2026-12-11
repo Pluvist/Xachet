@@ -7,7 +7,6 @@ import android.graphics.Typeface
 import android.graphics.fonts.Font as PlatformFont
 import android.graphics.fonts.FontFamily as PlatformFontFamily
 import android.graphics.fonts.FontStyle as PlatformFontStyle
-import androidx.annotation.FontRes
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -47,22 +46,14 @@ private data class TypefaceCacheKey(
 )
 
 private object BilingualFlexTypefaceLoader : AndroidFont.TypefaceLoader {
-    private val rawFontCache = ConcurrentHashMap<Int, PlatformFont>()
     private val typefaceCache = ConcurrentHashMap<TypefaceCacheKey, Typeface>()
-    private val systemRobotoFlexFile = java.io.File("/system/fonts/RobotoFlex-Regular.ttf")
+    private val googleSans = ConcurrentHashMap<Int, PlatformFont>()
+    private val systemRobotoFlex by lazy { loadSystemFont("RobotoFlex-Regular.ttf") }
+    private val systemMiSans by lazy { loadSystemFont("MiSansVF.ttf") }
 
-    private fun baseFont(context: Context, @FontRes resId: Int): PlatformFont =
-        rawFontCache.getOrPut(resId) {
-            PlatformFont.Builder(context.resources, resId).build()
-        }
-
-    private fun systemRobotoFlexBase(): PlatformFont? {
-        if (!systemRobotoFlexFile.isFile || !systemRobotoFlexFile.canRead()) return null
-        return rawFontCache[-1] ?: runCatching {
-            PlatformFont.Builder(systemRobotoFlexFile).build().also { built ->
-                rawFontCache.putIfAbsent(-1, built)
-            }
-        }.getOrNull()
+    private fun loadSystemFont(name: String): PlatformFont? {
+        val file = java.io.File("/system/fonts", name)
+        return if (file.canRead()) runCatching { PlatformFont.Builder(file).build() }.getOrNull() else null
     }
 
     fun getOrBuildTypeface(
@@ -98,7 +89,7 @@ private object BilingualFlexTypefaceLoader : AndroidFont.TypefaceLoader {
 
         return typefaceCache.getOrPut(key) {
             runCatching {
-                val robotoBase = if (axes.useSystemRobotoFlex) systemRobotoFlexBase() else null
+                val robotoBase = if (axes.useSystemRobotoFlex) systemRobotoFlex else null
                 val primaryFont = if (robotoBase != null) {
                     val robotoAxisString = String.format(
                         Locale.US,
@@ -123,27 +114,27 @@ private object BilingualFlexTypefaceLoader : AndroidFont.TypefaceLoader {
                         axes.opticalSize.coerceIn(1f, 144f),
                         effectiveSlant,
                     )
-                    PlatformFont.Builder(baseFont(context, R.font.google_sans_flex_vf))
+                    val googleBase = googleSans.computeIfAbsent(R.font.google_sans_flex_vf) { id ->
+                        PlatformFont.Builder(context.resources, id).build()
+                    }
+                    PlatformFont.Builder(googleBase)
                         .setWeight(gsfWeight)
                         .setSlant(platformSlant)
                         .setFontVariationSettings(gsfAxisString)
                         .build()
                 }
 
-                val misansAxisString = String.format(Locale.US, "'wght' %d", misansWeight)
-                val miSans = PlatformFont.Builder(baseFont(context, R.font.misans_vf))
-                    .setWeight(misansWeight)
-                    .setSlant(platformSlant)
-                    .setFontVariationSettings(misansAxisString)
-                    .build()
-
                 val primaryFamily = PlatformFontFamily.Builder(primaryFont).build()
-                val fallbackFamily = PlatformFontFamily.Builder(miSans).build()
-
-                Typeface.CustomFallbackBuilder(primaryFamily)
-                    .addCustomFallback(fallbackFamily)
-                    .setStyle(PlatformFontStyle(gsfWeight, platformSlant))
-                    .build()
+                val builder = Typeface.CustomFallbackBuilder(primaryFamily).setSystemFallback("sans-serif")
+                systemMiSans?.let { base ->
+                    val miSans = PlatformFont.Builder(base)
+                        .setWeight(misansWeight)
+                        .setSlant(platformSlant)
+                        .setFontVariationSettings("'wght' $misansWeight")
+                        .build()
+                    builder.addCustomFallback(PlatformFontFamily.Builder(miSans).build())
+                }
+                builder.setStyle(PlatformFontStyle(gsfWeight, platformSlant)).build()
             }.getOrElse {
                 Typeface.DEFAULT
             }
@@ -213,7 +204,7 @@ private fun flexBilingualFamily(axes: FlexAxisProfile): FontFamily = FontFamily(
     },
 )
 
-/** Role-specific Google Sans Flex + MiSans CJK fallback FontFamilies mapped per design purpose. */
+/** Role-specific Google Sans Flex with the device's CJK fonts as fallback. */
 internal object XachetFontFamilies {
     /**
      * Ported from nsh07/Tomato AppFonts.topBarTitle:

@@ -54,9 +54,6 @@ internal object BackgroundSetupSettings {
         "notifications" -> listOf(notificationSettings(context),details(context))
         "live" -> promotedSettings(context)+listOf(notificationSettings(context),details(context))
         "liveNotifications" -> listOf(channelSettings(context,"course_live_activity"),notificationSettings(context),details(context))
-        "reminders" -> listOf(channelSettings(context,"course_preclass_reminders"),notificationSettings(context),details(context))
-        "exactAlarms" -> listOf(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-            Uri.parse("package:${context.packageName}")),details(context))
         "autostart" -> listOf(Intent().setComponent(ComponentName("com.miui.securitycenter",
             "com.miui.permcenter.autostart.AutoStartManagementActivity")),
             Intent().setComponent(ComponentName("com.coloros.safecenter",
@@ -122,7 +119,6 @@ internal object BackgroundSetupSettings {
             candidates(context, "autostart").dropLast(1).any { it.resolveActivity(context.packageManager) != null }
         }.getOrDefault(false)
         val liveStatus = runCatching { CourseLiveActivity.status(context) }.getOrDefault(emptyMap())
-        val reminderStatus = runCatching { CourseReminder.status(context) }.getOrDefault(emptyMap())
         val widgetCount = if (manager == null) {
             0
         } else {
@@ -136,7 +132,6 @@ internal object BackgroundSetupSettings {
             "batteryUnrestricted" to batteryUnrestricted,
             "autostartAvailable" to autostartAvailable,
             "live" to liveStatus,
-            "reminders" to reminderStatus,
             // There is no public API to read a vendor's auto-start permission.
             "widgetCount" to widgetCount,
         )

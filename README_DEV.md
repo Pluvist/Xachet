@@ -28,7 +28,7 @@ bash native/gradlew -p native :app:assembleDebug :app:testDebugUnitTest --consol
 
 测试包名 `com.pluvist.xachet.localtest`，输出在所用构建目录的 `native/app/build/outputs/apk/debug/`。优化预览可运行 `:app:assemblePreview`；`.benchmark` 供合成数据性能测试。它们均不与正式版共享私有数据。
 
-## 正式签名与三架构构建
+## 正式签名与通用 APK
 
 在仓库外创建自己的签名配置，替换占位值：
 
@@ -43,16 +43,18 @@ Windows：
 
 ```powershell
 $env:XACHET_SIGNING_PROPERTIES = 'C:/private/xachet-key.properties'
-.\native\build-native.ps1 -Tasks ':app:assembleRelease',':app:testDebugUnitTest','-PxachetReleaseAbis=arm64-v8a,armeabi-v7a,x86_64'
+.\native\build-native.ps1 -Tasks ':app:assembleRelease',':app:testDebugUnitTest'
 ```
 
 Linux/macOS：
 
 ```sh
-XACHET_SIGNING_PROPERTIES=/private/xachet-key.properties bash native/gradlew -p native :app:assembleRelease :app:testDebugUnitTest -PxachetReleaseAbis=arm64-v8a,armeabi-v7a,x86_64 --console=plain
+XACHET_SIGNING_PROPERTIES=/private/xachet-key.properties bash native/gradlew -p native :app:assembleRelease :app:testDebugUnitTest --console=plain
 ```
 
-输出在 `native/app/build/outputs/apk/release/`；Windows 脚本输出在暂存目录。正式打包缺少签名配置时停止，避免误发开发签名包。不要提交密码、配置、账号或私钥。发布前检查包名、版本、标签、最低系统、架构、签名和校验和。
+上述命令生成通用包 `native/app/build/outputs/apk/release/app-release.apk`，Windows 脚本将其写入暂存目录。需要分别构建三种架构时，可追加 `-PxachetReleaseAbis=arm64-v8a,armeabi-v7a,x86_64`。正式打包需要外部签名配置。发布前检查包名、版本、标签、最低系统、架构、签名和校验和。
+
+默认 APK 支持 Android 13 起的设备，内置 Android 13/14 的离线成绩单 PDF 文本解析器。面向 Android 15 及以上设备构建时，可在同一条 Gradle 命令中追加 `-PxachetPlatformPdfOnly=true`。产物文件名前缀为 `app-api35`，最低 SDK 为 35，使用系统 PDF 文本接口。两种包采用相同的应用 ID、版本和对应构建类型的签名。需要同时保留两种构建产物时，请分别指定暂存目录或在下一次构建前复制 APK。
 
 0.19.79 正式包使用 `com.pluvist.xachet`。由于包名变更，它不会覆盖旧版 `com.pluvist.sachet.next`，旧版账号、设置、课表缓存与桌面组件不会自动迁移。未来同一包名的升级仍必须保持签名一致；维护者发布私钥不在仓库中，自行构建的不同签名版本不能覆盖官方版。
 
@@ -68,4 +70,4 @@ GitHub Actions 在手动触发或 main 的 Pull Request 时构建原生 debug AP
 
 ## 分发许可
 
-保留 `LICENSE`、`LICENSE-MIT`、`THIRD_PARTY_NOTICES.md` 及 `third_party/` 的来源与独立许可证。原生 APK 打包项目和上游许可、Cresto 及 MiSans 字体许可；第三方资源继续遵循各自许可。
+原生 APK 附带项目和上游许可、Cresto 许可、Google Sans Flex 字体许可及第三方声明。MiSans 使用设备自带字体，历史分发记录保存在 `third_party/misans/`。

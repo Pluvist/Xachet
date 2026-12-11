@@ -68,8 +68,13 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.MediumFlexibleTopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -90,6 +95,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 /** Standard sub-page scaffold using M3 Expressive [MediumFlexibleTopAppBar] with back navigation. */
 @Composable
@@ -415,6 +421,7 @@ internal fun ExpressiveConnectedToggleRow(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     if (options.isEmpty()) return
     Row(
@@ -434,13 +441,13 @@ internal fun ExpressiveConnectedToggleRow(
                 onCheckedChange = { onSelect(index) },
                 modifier = Modifier.weight(1f),
                 shapes = shapes,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                contentPadding = PaddingValues(horizontal = if (compact) 4.dp else 8.dp, vertical = 10.dp),
             ) {
                 Text(
                     text = label,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    style = if (compact) MaterialTheme.typography.labelMediumEmphasized else MaterialTheme.typography.labelLargeEmphasized,
                 )
             }
         }
@@ -460,7 +467,11 @@ internal fun ExpressiveSelectorRow(
 ) {
     SegmentedListItem(
         onClick = onClick,
-        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        shapes = ListItemDefaults.segmentedShapes(
+            index = index,
+            count = count,
+            defaultShapes = ListItemDefaults.shapes(shape = MaterialTheme.shapes.extraLarge),
+        ),
         modifier = modifier.fillMaxWidth(),
         colors = expressiveSegmentedColors(),
         leadingContent = leading,
@@ -495,17 +506,25 @@ internal fun ExpressiveSelectorRow(
 internal fun ExpressiveChoiceSheet(
     title: String,
     options: List<Pair<String, String>>,
-    selectedKey: String,
+    selectedKey: String?,
     onSelect: (Pair<String, String>) -> Unit,
     onDismiss: () -> Unit,
+    isOptionEnabled: (String) -> Boolean = { true },
+    optionIcon: ((String) -> ImageVector?)? = null,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var selecting by remember { mutableStateOf(false) }
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
     val selectedIndex = remember(options, selectedKey) {
         options.indexOfFirst { it.first == selectedKey }.coerceAtLeast(0)
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex)
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!selecting) onDismiss() },
+        sheetGesturesEnabled = !selecting,
         sheetState = sheetState,
         shape = MaterialTheme.shapes.extraLargeIncreased,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -539,16 +558,35 @@ internal fun ExpressiveChoiceSheet(
                     val selected = option.first == selectedKey
                     SegmentedListItem(
                         selected = selected,
+                        enabled = !selecting && isOptionEnabled(option.first),
                         onClick = {
-                            onSelect(option)
-                            onDismiss()
+                            if (!selecting) {
+                                selecting = true
+                                scope.launch {
+                                    sheetState.hide()
+                                    onSelect(option)
+                                    onDismiss()
+                                }
+                            }
                         },
-                        shapes = ListItemDefaults.segmentedShapes(index = index, count = options.size),
+                        shapes = ListItemDefaults.segmentedShapes(
+                            index = index,
+                            count = options.size,
+                            defaultShapes = ListItemDefaults.shapes(shape = MaterialTheme.shapes.large),
+                        ),
                         colors = ListItemDefaults.segmentedColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainer,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
+                        leadingContent = optionIcon?.invoke(option.first)?.let { icon ->
+                            {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                )
+                            }
+                        },
                         trailingContent = if (selected) {
                             {
                                 Icon(

@@ -6,7 +6,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
-private val coursePublicationSettingKeys=setOf("semesterStartDate","themeMode","isEnableCourseLiveActivity","isEnableCourseReminders")
+private val coursePublicationSettingKeys=setOf("semesterStartDate","themeMode","isEnableCourseLiveActivity")
 
 @Immutable
 data class AppData(val courses:List<Course> = emptyList(),val account:Account=Account(),val loading:Boolean=true,val message:String?=null,val scheduleNotice:String?=null,val scheduleNoticeIsError:Boolean=false,val settingsSnapshot:String="{}",val appearanceSnapshot:String="{}",val hasSchedule:Boolean=false,val colors:Map<String,String> = emptyMap(),val reloadRevision:Int=0,val reloadFromClick:Boolean=false,val initialized:Boolean=false)
@@ -67,7 +67,7 @@ class SachetViewModel(app:Application):AndroidViewModel(app) {
         val data=mutable.value
         if(!data.initialized||!data.hasSchedule||data.courses.isEmpty())return@withContext false
         val settings=repository.settings()
-        if(!settings.optBoolean("isEnableCourseLiveActivity",true)&&!settings.optBoolean("isEnableCourseReminders",true))return@withContext false
+        if(!settings.optBoolean("isEnableCourseLiveActivity",true))return@withContext false
         val context=getApplication<Application>()
         if(context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED)return@withContext false
         val prefs=context.getSharedPreferences("course_widget",android.content.Context.MODE_PRIVATE)
@@ -160,10 +160,18 @@ class SachetViewModel(app:Application):AndroidViewModel(app) {
         val courses=repository.setRoutine(course,routine)
         mutable.update{it.copy(courses=courses,settingsSnapshot=repository.settings().toString())}
     }
-    fun saveCustomCourse(course:Course,onDone:()->Unit={})=launch {
-        val courses=repository.addCustomCourse(course)
-        mutable.update{it.copy(courses=courses,hasSchedule=repository.hasSchedule(),reloadRevision=it.reloadRevision+1)}
-        onDone()
+    fun saveCustomCourse(course: Course, onResult: ((String?) -> Unit)? = null) = launch {
+        try {
+            val courses = repository.addCustomCourse(course)
+            mutable.update { it.copy(courses = courses, hasSchedule = repository.hasSchedule(), reloadRevision = it.reloadRevision + 1) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (onResult == null) throw error
+            onResult(error.message ?: "保存课程失败")
+            return@launch
+        }
+        onResult?.invoke(null)
     }
     fun deleteCustomCourse(courseId:String,onDone:()->Unit={})=launch {
         val courses=repository.deleteCustomCourse(courseId)
@@ -171,20 +179,18 @@ class SachetViewModel(app:Application):AndroidViewModel(app) {
         onDone()
     }
     fun setCardHeight(height:Float)=launch { saveAppearance(repository.appearance().put("cardHeight",height.toDouble())) }
-    fun importColors(body:String)=launch { val colors=repository.importColors(body);mutable.update{it.copy(colors=colors,reloadRevision=it.reloadRevision+1)} }
     fun reloadLocal()=launch {
         val courses=repository.cached();val colors=repository.colors()
         repository.republish()
         mutable.update{it.copy(courses=courses,colors=colors,hasSchedule=repository.hasSchedule(),reloadRevision=it.reloadRevision+1)}
     }
     fun loadBenchmarkFixture()=launch {
-        if(!BuildConfig.APPLICATION_ID.endsWith(".benchmark"))return@launch
+        if (!BuildConfig.BENCHMARK_FIXTURES) return@launch
         state.first{!it.loading}
         withContext(Dispatchers.IO){repository.installUiBenchmark()}
         repository.setSetting("semesterStartDate",java.time.LocalDate.now().with(java.time.DayOfWeek.MONDAY).toString())
         repository.setSetting("hasReadDisclaimer",true)
         repository.setSetting("isEnableCourseLiveActivity",false)
-        repository.setSetting("isEnableCourseReminders",false)
         val body=withContext(Dispatchers.IO){getApplication<Application>().assets.open("benchmark-schedule.json").bufferedReader().use{it.readText()}}
         val courses=repository.importSchedule(body)
         mutable.update{it.copy(courses=courses,hasSchedule=true,settingsSnapshot=repository.settings().toString())}

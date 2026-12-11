@@ -1,11 +1,14 @@
 package com.pluvist.sachet.next
 
 import android.content.Context
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import java.io.File
 import org.json.JSONObject
 
 /** Synthetic, read-only UI workload. Never installed in the preview or public app. */
-internal class AcademicUiBenchmark(context:Context) {
-    init { check(BuildConfig.APPLICATION_ID.endsWith(".benchmark")&&context.packageName.endsWith(".benchmark")) }
+internal class AcademicUiBenchmark(private val context:Context) {
+    init { check(BuildConfig.BENCHMARK_FIXTURES && context.packageName.endsWith(".benchmark")) }
     private val year=java.time.LocalDate.now().year.toString()
     private val savedAt=System.currentTimeMillis()
     private val data=QueryFeature.all.associate { feature -> feature.key to List(160) { index ->
@@ -24,4 +27,24 @@ internal class AcademicUiBenchmark(context:Context) {
         QueryChoice("xqm","学期",listOf("3" to "第一学期","12" to "第二学期"),"3")) +
         if(feature.key=="classrooms")listOf(QueryChoice("lh","教学楼",(1..30).map{"$it" to "测试教学楼 $it"},"1"))else emptyList()
     fun cached(feature:QueryFeature)=CachedQuery(mapOf("xnm" to year,"xqm" to "3"),data.getValue(feature.key),savedAt)
+
+    val transcriptTypes = listOf("fixture" to "测试成绩单")
+
+    @Synchronized
+    fun transcript(): File {
+        val file = File(context.cacheDir, "fixture-transcript.pdf")
+        if (file.length() > 0) return file
+        val document = PdfDocument()
+        try {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 24f }
+            val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+            page.canvas.drawText("Academic Record / Test Student", 44f, 75f, paint)
+            page.canvas.drawText("Mathematics        92        A", 44f, 130f, paint)
+            document.finishPage(page)
+            file.outputStream().use(document::writeTo)
+        } finally {
+            document.close()
+        }
+        return file
+    }
 }

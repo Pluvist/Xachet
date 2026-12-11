@@ -9,7 +9,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,14 +39,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
@@ -63,20 +61,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,11 +90,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 
 /**
  * Single-page Material 3 Expressive Tomato focus workspace:
@@ -119,20 +112,17 @@ internal fun TomatoFocusPage(
     onUpdateSettings: (FocusSettings) -> Unit,
     onOpenClassrooms: () -> Unit,
     onOpenCourseStatus: () -> Unit,
-    onDeleteRecord: (String) -> Unit,
     onDismissFeedback: () -> Unit,
 ) {
-    val scrollState = rememberScrollState()
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val bottomClearance = contentPadding.calculateBottomPadding() + 20.dp
 
-    var statsRange by remember { mutableStateOf(FocusStatsRange.Week) }
+    var statsRange by rememberSaveable { mutableStateOf(FocusStatsRange.Week) }
     var showSettingsSheet by remember { mutableStateOf(false) }
 
-    val statsSummary = remember(state.records, statsRange, state.settings) {
-        FocusStatsCalculator.compute(state.records, statsRange, state.settings)
-    }
+    val focusRecords = state.records
+    val statsSettings = state.settings
 
     val isBreakPhase = state.mode == FocusTimerMode.Pomodoro && state.phase != FocusPhase.Focus
     val accentColor by animateColorAsState(
@@ -163,40 +153,46 @@ internal fun TomatoFocusPage(
             )
 
             Row(
+                modifier = Modifier.weight(1f, fill = false),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             ) {
-                val classroomBg = MaterialTheme.colorScheme.secondaryContainer
+                val nextCourseLabel = status.next?.nextTimeLabel() ?: "暂无下一节课"
+                val courseBg = MaterialTheme.colorScheme.secondaryContainer
                 FilledTonalButton(
-                    onClick = onOpenClassrooms,
-                    shape = CircleShape,
+                    onClick = onOpenCourseStatus,
+                    shapes = ButtonDefaults.shapes(),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = classroomBg,
+                        containerColor = courseBg,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     ),
-                    modifier = Modifier.heroFlightSource(
-                        key = "tomato-classrooms",
-                        containerColor = classroomBg,
+                    modifier = Modifier.weight(1f, fill = false).heroFlightSource(
+                        key = "tomato-course-status",
+                        containerColor = courseBg,
                         cornerDp = 24f,
                     ),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MeetingRoom,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "空闲教室",
-                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    if (status.next != null) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    RollingNumberText(
+                        text = nextCourseLabel,
+                        style = MaterialTheme.typography.labelLargeEmphasized.tabular(),
                         maxLines = 1,
-                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        animateSize = false,
                     )
                 }
 
                 FilledTonalIconButton(
                     onClick = { showSettingsSheet = true },
+                    shapes = IconButtonDefaults.shapes(),
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -214,258 +210,214 @@ internal fun TomatoFocusPage(
         ) {
             val viewportHeight = maxHeight
             val viewportWidth = maxWidth
-            val upperFoldHeight = (viewportHeight - bottomClearance).coerceAtLeast(520.dp)
+            val upperFoldHeight = (viewportHeight - bottomClearance - 4.dp).coerceAtLeast(0.dp)
+            val dialVerticalPadding = ((upperFoldHeight - 420.dp) / 4).coerceIn(8.dp, 32.dp)
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(scrollState)
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 4.dp, bottom = bottomClearance),
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = bottomClearance),
             ) {
-                // Upper Fold: Mode Switcher + Enlarged Centered Dial + Controls + Clickable Course Status Bar
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = upperFoldHeight),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    // Mode Switcher: Pomodoro Timer vs Long Count-Up Timer
-                    val modes = FocusTimerMode.entries
-                    Box(modifier = Modifier.padding(top = 6.dp)) {
-                        ExpressiveConnectedToggleRow(
-                            options = modes.map { it.label },
-                            selectedIndex = modes.indexOf(state.mode),
-                            onSelect = { idx -> onModeSelect(modes[idx]) },
-                        )
-                    }
-
-                    // Enlarged M3 Expressive Circular Wavy Timer Dial with dead-center tall bold Roboto Flex digits
-                    val dialSize = minOf(viewportWidth - 48.dp, upperFoldHeight - 268.dp)
-                        .coerceIn(244.dp, 284.dp)
-                    val strokePx = with(density) { 10.dp.toPx() }
-                    val dialStroke = remember(strokePx) { Stroke(width = strokePx, cap = StrokeCap.Round) }
-                    Box(
-                        modifier = Modifier
-                            .padding(vertical = 32.dp)
-                            .size(dialSize),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularWavyProgressIndicator(
-                            progress = { state.dialProgress },
-                            modifier = Modifier.fillMaxSize(),
-                            color = accentColor,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            stroke = dialStroke,
-                            trackStroke = dialStroke,
-                            amplitude = { if (state.isRunning) 1f else 0f },
-                        )
-
-                        RollingNumberText(
-                            text = FocusFormatters.clock(state.displaySeconds),
-                            style = XachetTypeTokens.TomatoTimerDigits.copy(
-                                fontSize = when {
-                                    state.displaySeconds >= 3600L -> 64.sp
-                                    dialSize < 270.dp -> 76.sp
-                                    else -> 88.sp
-                                },
-                                lineHeight = when {
-                                    state.displaySeconds >= 3600L -> 68.sp
-                                    dialSize < 270.dp -> 80.sp
-                                    else -> 92.sp
-                                },
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            maxLines = 1,
-                            animateSize = false,
-                            modifier = Modifier.align(Alignment.Center),
-                        )
-
-                        if (state.mode == FocusTimerMode.Pomodoro) {
-                            Text(
-                                text = "第 ${state.currentRound}/${state.settings.roundsPerCycle} 轮 · ${state.phase.label}",
-                                style = MaterialTheme.typography.labelMedium.tabular(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = (dialSize * 0.14f).coerceIn(28.dp, 44.dp)),
-                            )
-                        } else {
-                            Text(
-                                text = if (state.isRunning) "正向长计时中" else "长计时 · 正向累计",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = (dialSize * 0.14f).coerceIn(28.dp, 44.dp)),
-                            )
-                        }
-                    }
-
-                    // Controls + Course Status Box below Start button
+                item(key = "timer") {
+                    // Keep the timer controls and classroom entry above the floating navigation bar.
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = upperFoldHeight),
+                        verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        val playCorner by animateDpAsState(
-                            targetValue = if (state.isRunning) 20.dp else 36.dp,
-                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
-                            label = "PlayButtonMorphCorner",
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            FilledTonalIconButton(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onReset()
-                                },
-                                enabled = state.hasActiveProgress,
-                                modifier = Modifier.size(56.dp),
-                                shape = CircleShape,
-                            ) {
-                                Icon(Icons.Rounded.Replay, contentDescription = "重置计时")
-                            }
-
-                            Button(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    if (state.isRunning) onPause() else onStart()
-                                },
-                                shape = RoundedCornerShape(playCorner),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accentColor,
-                                    contentColor = if (isBreakPhase) {
-                                        MaterialTheme.colorScheme.onTertiary
-                                    } else {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    },
-                                ),
-                                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 16.dp),
-                                modifier = Modifier.height(68.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (state.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(26.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (state.isRunning) "暂停" else if (state.elapsedSeconds > 0L) "继续" else "开始",
-                                    style = MaterialTheme.typography.titleMediumEmphasized,
-                                )
-                            }
-
-                            FilledTonalIconButton(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onFinishOrSkip()
-                                },
-                                enabled = if (state.mode == FocusTimerMode.LongTimer) {
-                                    state.hasActiveProgress
-                                } else {
-                                    true
-                                },
-                                modifier = Modifier.size(56.dp),
-                                shape = CircleShape,
-                            ) {
-                                Icon(
-                                    imageVector = if (state.mode == FocusTimerMode.LongTimer) {
-                                        Icons.Rounded.Check
-                                    } else {
-                                        Icons.Rounded.SkipNext
-                                    },
-                                    contentDescription = if (state.mode == FocusTimerMode.LongTimer) "完成并记录" else "下一阶段",
-                                )
-                            }
+                        // Mode Switcher: Pomodoro Timer vs Long Count-Up Timer
+                        val modes = FocusTimerMode.entries
+                        Box(modifier = Modifier.padding(top = 6.dp)) {
+                            ExpressiveConnectedToggleRow(
+                                options = modes.map { it.label },
+                                selectedIndex = modes.indexOf(state.mode),
+                                onSelect = { idx -> onModeSelect(modes[idx]) },
+                            )
                         }
 
-                        // Clickable Next-Course Detail Card below the Start button -> quick popup of Course Status Bar
-                        val nextCourse = status.next
-                        val statusCardBg = if (nextCourse != null) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        }
-                        val statusCardFg = if (nextCourse != null) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                        Surface(
-                            onClick = onOpenCourseStatus,
-                            shape = MaterialTheme.shapes.extraLarge,
-                            color = statusCardBg,
-                            contentColor = statusCardFg,
+                        // Enlarged M3 Expressive Circular Wavy Timer Dial with dead-center tall bold Roboto Flex digits
+                        val dialSize = minOf(
+                            viewportWidth - 48.dp,
+                            upperFoldHeight - 228.dp - dialVerticalPadding * 2,
+                        ).coerceIn(160.dp, 284.dp)
+                        val strokePx = with(density) { 10.dp.toPx() }
+                        val dialStroke = remember(strokePx) { Stroke(width = strokePx, cap = StrokeCap.Round) }
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .heroFlightSource(
-                                    key = "tomato-course-status",
-                                    containerColor = statusCardBg,
-                                    cornerDp = 28f,
-                                ),
+                                .padding(vertical = dialVerticalPadding)
+                                .size(dialSize),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.School,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
+                            CircularWavyProgressIndicator(
+                                progress = { state.dialProgress },
+                                modifier = Modifier.fillMaxSize(),
+                                color = accentColor,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                stroke = dialStroke,
+                                trackStroke = dialStroke,
+                                amplitude = { if (state.isRunning) 1f else 0f },
+                                waveSpeed = if (state.isRunning) 20.dp else 0.dp,
+                            )
+
+                            RollingNumberText(
+                                text = FocusFormatters.clock(state.displaySeconds),
+                                style = XachetTypeTokens.TomatoTimerDigits.copy(
+                                    fontSize = when {
+                                        state.displaySeconds >= 3600L -> 64.sp
+                                        dialSize < 270.dp -> 76.sp
+                                        else -> 88.sp
+                                    },
+                                    lineHeight = when {
+                                        state.displaySeconds >= 3600L -> 68.sp
+                                        dialSize < 270.dp -> 80.sp
+                                        else -> 92.sp
+                                    },
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                maxLines = 1,
+                                animateSize = false,
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+
+                            if (state.mode == FocusTimerMode.Pomodoro) {
+                                Text(
+                                    text = "第 ${state.currentRound}/${state.settings.roundsPerCycle} 轮 · ${state.phase.label}",
+                                    style = MaterialTheme.typography.labelMedium.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = (dialSize * 0.14f).coerceIn(28.dp, 44.dp)),
                                 )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                            } else {
+                                Text(
+                                    text = if (state.isRunning) "正向长计时中" else "长计时 · 正向累计",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = (dialSize * 0.14f).coerceIn(28.dp, 44.dp)),
+                                )
+                            }
+                        }
+
+                        // Timer controls and the classroom shortcut.
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            val playCorner by animateDpAsState(
+                                targetValue = if (state.isRunning) 20.dp else 36.dp,
+                                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                                label = "PlayButtonMorphCorner",
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onReset()
+                                    },
+                                    enabled = state.hasActiveProgress,
+                                    modifier = Modifier.size(56.dp),
+                                    shapes = IconButtonDefaults.shapes(),
                                 ) {
-                                    Text(
-                                        text = when {
-                                            nextCourse != null -> "下一节课 · ${nextCourse.course.title}"
-                                            status.completed || status.current != null -> "今日已无下一节课"
-                                            else -> "今日无下一节课"
+                                    Icon(Icons.Rounded.Replay, contentDescription = "重置计时")
+                                }
+
+                                Button(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (state.isRunning) onPause() else onStart()
+                                    },
+                                    shape = RoundedCornerShape(playCorner),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = accentColor,
+                                        contentColor = if (isBreakPhase) {
+                                            MaterialTheme.colorScheme.onTertiary
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimary
                                         },
-                                        style = MaterialTheme.typography.titleSmallEmphasized,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 28.dp, vertical = 16.dp),
+                                    modifier = Modifier.height(68.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (state.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(26.dp),
                                     )
-                                    val sub = when {
-                                        nextCourse != null -> "${nextCourse.startTime()}–${nextCourse.endTime()} · ${nextCourse.course.place.ifBlank { "地点待定" }} · 第${nextCourse.course.first}–${nextCourse.course.last}节"
-                                        status.current != null -> "当前为今日最后一节课 · 点击查看今日日程"
-                                        status.completed -> "今日课程安排已全部结束"
-                                        else -> "点击查看今日课程日程"
-                                    }
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.labelMedium.tabular(),
-                                        color = statusCardFg.copy(alpha = 0.82f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        text = if (state.isRunning) "暂停" else if (state.elapsedSeconds > 0L) "继续" else "开始",
+                                        style = MaterialTheme.typography.titleMediumEmphasized,
                                     )
                                 }
-                                if (nextCourse != null) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = statusCardFg.copy(alpha = 0.12f),
-                                        contentColor = statusCardFg,
-                                    ) {
-                                        Text(
-                                            text = nextCourse.startTime().toString(),
-                                            style = XachetTypeTokens.PillStatus,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onFinishOrSkip()
+                                    },
+                                    enabled = if (state.mode == FocusTimerMode.LongTimer) {
+                                        state.hasActiveProgress
+                                    } else {
+                                        true
+                                    },
+                                    modifier = Modifier.size(56.dp),
+                                    shapes = IconButtonDefaults.shapes(),
+                                ) {
+                                    Icon(
+                                        imageVector = if (state.mode == FocusTimerMode.LongTimer) {
+                                            Icons.Rounded.Check
+                                        } else {
+                                            Icons.Rounded.SkipNext
+                                        },
+                                        contentDescription = if (state.mode == FocusTimerMode.LongTimer) "完成并记录" else "下一阶段",
+                                    )
+                                }
+                            }
+
+                            val classroomBg = MaterialTheme.colorScheme.secondaryContainer
+                            FilledTonalButton(
+                                onClick = onOpenClassrooms,
+                                shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.extraLarge),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = classroomBg,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+                                modifier = Modifier.fillMaxWidth().heroFlightSource(
+                                    key = "tomato-classrooms",
+                                    containerColor = classroomBg,
+                                    cornerDp = 28f,
+                                ),
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(34.dp),
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.10f),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MeetingRoom,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
                                         )
                                     }
                                 }
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = "空闲教室",
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                    modifier = Modifier.weight(1f),
+                                )
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = "展开课程栏",
+                                    contentDescription = null,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
@@ -473,180 +425,121 @@ internal fun TomatoFocusPage(
                     }
                 }
 
-                Spacer(Modifier.height(bottomClearance + 16.dp))
-
-                // Lower Fold on the Exact Same Single Page: Tomato-inspired Focus Statistics
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                ExpressiveSectionHeader(
-                    title = "专注时间统计",
-                    subtitle = "每日目标、周月趋势与黄金专注时段分析",
-                )
-
-                val ranges = FocusStatsRange.entries
-                ExpressiveConnectedToggleRow(
-                    options = ranges.map { it.label },
-                    selectedIndex = ranges.indexOf(statsRange),
-                    onSelect = { idx -> statsRange = ranges[idx] },
-                )
-
-                // KPI Bento Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Card(
-                        modifier = Modifier.weight(1.1f),
-                        shape = MaterialTheme.shapes.extraLarge,
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "${statsRange.label}累计专注",
-                                style = MaterialTheme.typography.labelLargeEmphasized,
-                            )
-                            Text(
-                                text = FocusFormatters.durationLabel(statsSummary.totalMinutes),
-                                style = MaterialTheme.typography.headlineSmallEmphasized.tabular(),
-                            )
-                            LinearWavyProgressIndicator(
-                                progress = { statsSummary.dailyGoalFraction },
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.22f),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Text(
-                                text = "今日目标 ${statsSummary.todayMinutes}/${state.settings.dailyGoalMinutes} 分钟",
-                                style = MaterialTheme.typography.labelSmall.tabular(),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.84f),
-                            )
-                        }
+                item(key = "fold-gap") { Spacer(Modifier.height(bottomClearance + 16.dp)) }
+                item(key = "statistics") {
+                    val statsSummary = remember(focusRecords, statsRange, statsSettings) {
+                        FocusStatsCalculator.compute(focusRecords, statsRange, statsSettings)
                     }
-
-                    Card(
-                        modifier = Modifier.weight(0.9f),
-                        shape = MaterialTheme.shapes.extraLarge,
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
+                    // Lower Fold on the Exact Same Single Page: Tomato-inspired Focus Statistics
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ExpressiveSectionHeader(
+                            title = "专注时间统计",
+                            subtitle = "每日目标、周月趋势与黄金专注时段分析",
+                        )
+
+                        val ranges = FocusStatsRange.entries
+                        ExpressiveConnectedToggleRow(
+                            options = ranges.map { it.label },
+                            selectedIndex = ranges.indexOf(statsRange),
+                            onSelect = { idx -> statsRange = ranges[idx] },
+                        )
+
+                        // KPI Bento Row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            Card(
+                                modifier = Modifier.weight(1.1f),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
                             ) {
-                                Icon(
-                                    Icons.Rounded.LocalFireDepartment,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = "连续 ${statsSummary.streakDays} 天",
-                                    style = MaterialTheme.typography.labelLargeEmphasized,
-                                )
-                            }
-                            Text(
-                                text = "${statsSummary.sessionCount} 次专注",
-                                style = MaterialTheme.typography.headlineSmallEmphasized.tabular(),
-                            )
-                            Text(
-                                text = "番茄 ${statsSummary.pomodoroCount} · 长计时 ${statsSummary.longTimerCount}",
-                                style = MaterialTheme.typography.labelSmall.tabular(),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
-                            )
-                            Text(
-                                text = "黄金时段 ${statsSummary.goldenHourLabel}",
-                                style = MaterialTheme.typography.labelSmall.tabular(),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
-                            )
-                        }
-                    }
-                }
-
-                // Focus Trend / Golden Hours Chart Card
-                FocusHistoryChartCard(
-                    range = statsRange,
-                    summary = statsSummary,
-                    dailyGoalMinutes = state.settings.dailyGoalMinutes,
-                )
-
-                // Recent Focus Sessions
-                ExpressiveSectionHeader("近期专注记录", subtitle = "完成或结束满 15 秒自动写入统计")
-                if (statsSummary.recentRecords.isEmpty()) {
-                    ExpressiveEmptyCard(
-                        icon = Icons.Rounded.Schedule,
-                        title = "暂无专注统计记录",
-                        subtitle = "开始一次番茄专注或长计时后，这里将展示你的每日与周月趋势图",
-                    )
-                } else {
-                    val timeFmt = remember { DateTimeFormatter.ofPattern("MM-dd HH:mm") }
-                    val zone = remember { ZoneId.systemDefault() }
-                    ExpressiveSegmentedGroup {
-                        statsSummary.recentRecords.forEachIndexed { idx, rec ->
-                            val mins = (rec.durationSeconds / 60.0).roundToInt().coerceAtLeast(1)
-                            val whenText = remember(rec.endedAtMillis) {
-                                Instant.ofEpochMilli(rec.endedAtMillis).atZone(zone).format(timeFmt)
-                            }
-                            SegmentedListItem(
-                                shapes = ListItemDefaults.segmentedShapes(idx, statsSummary.recentRecords.size),
-                                colors = expressiveSegmentedColors(),
-                                supportingContent = {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     Text(
-                                        text = whenText,
-                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        text = "${statsRange.label}累计专注",
+                                        style = MaterialTheme.typography.labelLargeEmphasized,
                                     )
-                                },
-                                trailingContent = {
+                                    Text(
+                                        text = FocusFormatters.durationLabel(statsSummary.totalMinutes),
+                                        style = MaterialTheme.typography.headlineSmallEmphasized.tabular(),
+                                    )
+                                    LinearWavyProgressIndicator(
+                                        progress = { statsSummary.dailyGoalFraction },
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.22f),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Text(
+                                        text = "今日目标 ${statsSummary.todayMinutes}/${statsSettings.dailyGoalMinutes} 分钟",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.84f),
+                                    )
+                                }
+                            }
+
+                            Card(
+                                modifier = Modifier.weight(0.9f),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
-                                        Text(
-                                            text = "${mins} 分钟",
-                                            style = MaterialTheme.typography.labelLarge.tabular(),
-                                            color = MaterialTheme.colorScheme.primary,
+                                        Icon(
+                                            Icons.Rounded.LocalFireDepartment,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
                                         )
-                                        IconButton(
-                                            onClick = { onDeleteRecord(rec.id) },
-                                            modifier = Modifier.size(32.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DeleteOutline,
-                                                contentDescription = "删除记录",
-                                                modifier = Modifier.size(18.dp),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
+                                        Text(
+                                            text = "连续 ${statsSummary.streakDays} 天",
+                                            style = MaterialTheme.typography.labelLargeEmphasized,
+                                        )
                                     }
-                                },
-                                content = {
-                                    Text(rec.mode.label, style = MaterialTheme.typography.titleSmallEmphasized)
-                                },
-                            )
+                                    Text(
+                                        text = "${statsSummary.sessionCount} 次专注",
+                                        style = MaterialTheme.typography.headlineSmallEmphasized.tabular(),
+                                    )
+                                    Text(
+                                        text = "番茄 ${statsSummary.pomodoroCount} · 长计时 ${statsSummary.longTimerCount}",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
+                                    )
+                                    Text(
+                                        text = "黄金时段 ${statsSummary.goldenHourLabel}",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f),
+                                    )
+                                }
+                            }
                         }
+
+                        // Focus Trend / Golden Hours Chart Card
+                        FocusHistoryChartCard(
+                            range = statsRange,
+                            summary = statsSummary,
+                            dailyGoalMinutes = statsSettings.dailyGoalMinutes,
+                        )
+
                     }
                 }
             }
-        }
-            LaunchedEffect(state.lastFeedback) {
-                if (state.lastFeedback != null) {
-                    delay(3200L)
-                    onDismissFeedback()
-                }
-            }
-
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -671,7 +564,7 @@ internal fun TomatoFocusPage(
                     }
                 }
             }
-    }
+        }
     }
 
     if (showSettingsSheet) {
@@ -823,7 +716,10 @@ private fun FocusSettingsSheet(
     onDismiss: () -> Unit,
     onSave: (FocusSettings) -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
     var focusMin by remember(current) { mutableIntStateOf(current.focusMinutes) }
     var shortMin by remember(current) { mutableIntStateOf(current.shortBreakMinutes) }
     var longMin by remember(current) { mutableIntStateOf(current.longBreakMinutes) }
@@ -833,6 +729,7 @@ private fun FocusSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = MaterialTheme.shapes.extraLargeIncreased,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -843,23 +740,45 @@ private fun FocusSettingsSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("番茄钟参数设置", style = MaterialTheme.typography.titleLargeEmphasized)
-
-            FocusSliderRow("番茄专注时长", "$focusMin 分钟", focusMin.toFloat(), 5f..90f) {
-                focusMin = it.roundToInt()
-            }
-            FocusSliderRow("短休息时长", "$shortMin 分钟", shortMin.toFloat(), 1f..30f) {
-                shortMin = it.roundToInt()
-            }
-            FocusSliderRow("长休息时长", "$longMin 分钟", longMin.toFloat(), 5f..60f) {
-                longMin = it.roundToInt()
-            }
-            FocusSliderRow("长休息轮次", "每 $rounds 轮", rounds.toFloat(), 2f..8f) {
-                rounds = it.roundToInt()
-            }
+            Text("番茄钟参数设置", style = MaterialTheme.typography.headlineSmallEmphasized)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            FocusSliderRow("每日专注目标", "$goalMin 分钟", goalMin.toFloat(), 30f..360f) {
-                goalMin = ((it / 10f).roundToInt() * 10).coerceIn(30, 360)
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FocusSliderRow("番茄专注时长", "$focusMin 分钟", focusMin.toFloat(), 5f..90f) {
+                        focusMin = it.roundToInt()
+                    }
+                    FocusSliderRow("短休息时长", "$shortMin 分钟", shortMin.toFloat(), 1f..30f) {
+                        shortMin = it.roundToInt()
+                    }
+                    FocusSliderRow("长休息时长", "$longMin 分钟", longMin.toFloat(), 5f..60f) {
+                        longMin = it.roundToInt()
+                    }
+                    FocusSliderRow("长休息轮次", "每 $rounds 轮", rounds.toFloat(), 2f..8f) {
+                        rounds = it.roundToInt()
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    FocusSliderRow("每日专注目标", "$goalMin 分钟", goalMin.toFloat(), 30f..360f) {
+                        goalMin = ((it / 10f).roundToInt() * 10).coerceIn(30, 360)
+                    }
+                }
             }
 
             Button(
@@ -874,6 +793,8 @@ private fun FocusSettingsSheet(
                         ),
                     )
                 },
+                shapes = ButtonDefaults.shapes(),
+                contentPadding = ButtonDefaults.MediumContentPadding,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("保存设置")
@@ -891,13 +812,25 @@ private fun FocusSliderRow(
     range: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, style = MaterialTheme.typography.titleSmall)
-            Text(valueText, style = MaterialTheme.typography.labelLarge.tabular(), color = MaterialTheme.colorScheme.primary)
+            Text(label, style = MaterialTheme.typography.titleSmallEmphasized)
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ) {
+                RollingNumberText(
+                    text = valueText,
+                    style = MaterialTheme.typography.labelMediumEmphasized.tabular(),
+                    animateSize = false,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                )
+            }
         }
         Slider(value = value, onValueChange = onChange, valueRange = range)
     }

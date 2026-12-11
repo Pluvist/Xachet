@@ -12,7 +12,21 @@ class AcademicRequestsTest {
     @Test fun semesterAliasesBecomePostParameters() {
         val data=AcademicRequests.parameters("exams",mapOf("cx_xnm" to "2026","cx_xqm" to "12"))
         assertEquals("2026",data["xnm"]);assertEquals("12",data["xqm"])
-        assertEquals("kssj+",data["queryModel.sortName"])
+    }
+    @Test fun sortExpressionsUseRawSpacesForFormEncoding() {
+        val filters = mapOf("dm_cx" to "2026-3", "weeks" to "1", "weekdays" to "1", "sessions" to "1-2")
+        val expected = mapOf(
+            "grades" to "",
+            "exams" to "kssj ",
+            "textbooks" to "xnmmc,xqmmc,kcmc,jcmc ",
+            "gpa" to "xh ",
+            "cultivation" to "zymc ",
+            "curriculum" to "jyxdxnm,jyxdxqm,kch ",
+            "classrooms" to "cdmc ",
+        )
+        expected.forEach { (feature, sortName) ->
+            assertEquals(feature, sortName, AcademicRequests.parameters(feature, filters)[AcademicRequests.SORT_NAME])
+        }
     }
     @Test fun gradeTrackAndAllSemestersReachTheAcademicQuery() {
         val main=AcademicRequests.parameters("grades",mapOf("xnm" to "","xqm" to "","kcbj" to "1"))

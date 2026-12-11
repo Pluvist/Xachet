@@ -14,7 +14,7 @@ The helper stages sources to an ASCII directory because CMake fails on the origi
 
 The default tasks build the debug APK and run JVM tests. The debug package is `com.pluvist.xachet.localtest`; the 0.19.79 production package is `com.pluvist.xachet`. This is a separate installation from the older `com.pluvist.sachet.next`; private app data and widgets do not migrate automatically. A separate optimized `.benchmark` build contains a synthetic timetable and 160-row query fixtures enabled only by the `load_fixture` launch extra. It does not use user accounts or academic query endpoints.
 
-Production requires Android 13/API 33 or later. To package release APKs, set `XACHET_SIGNING_PROPERTIES` to an external Java properties file with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. The key file and passwords must never be committed. Run `:app:assembleRelease` with `-PxachetReleaseAbis=arm64-v8a,armeabi-v7a,x86_64` for three separate APKs. Missing signing configuration stops release packaging. See [build and signing instructions](../README_DEV.md).
+Production requires Android 13/API 33 or later. Set `XACHET_SIGNING_PROPERTIES` to an external Java properties file with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. Run `:app:assembleRelease` for the signed universal APK. To build three separate APKs, add `-PxachetReleaseAbis=arm64-v8a,armeabi-v7a,x86_64`. See the [build and signing instructions](../README_DEV.md).
 
 ## Portrait animation checks
 
@@ -39,12 +39,12 @@ The native academic forms and request/response contracts follow the original Dar
 
 ## Startup and notification checks
 
-See [startup and notification repair](../docs/startup-and-course-notifications.md). Course reminders use the real per-section timetable: 20 minutes before sections 1/5, 10 minutes before all others. The normal performance fixture disables both live activities and reminders to avoid synthetic alerts during timing runs.
+The performance fixture disables course live activities to avoid synthetic notifications during timing runs.
 
-The benchmark APK alone contains the framework-only `NotificationDeliveryProbe` and its minimal foreground host. Allow notifications and exact alarms for that isolated app in system settings, then run:
+The benchmark APK alone contains the framework-only `NotificationDeliveryProbe` and its minimal foreground host. Allow notifications for that isolated app in system settings, then run:
 
 ```sh
 adb shell am instrument -w com.pluvist.xachet.benchmark/com.pluvist.sachet.next.NotificationDeliveryProbe
 ```
 
-It uses synthetic data only, reports case booleans and timing, and restores/cleans its own state. `success=true` and `case_cleanup=true` indicate a pass. No account or other app notifications are inspected. Keep the phone unlocked; the foreground host avoids vendor suspension of a UI-less instrumentation process. This bounded delivery check does not certify every vendor's long-term background/power policy.
+It uses synthetic data only, reports case booleans and timing, and restores/cleans its own state. `success=true` and `case_cleanup=true` indicate a pass. No account or other app notifications are inspected. Keep the phone unlocked; the foreground host avoids vendor suspension of a UI-less instrumentation process. The probe checks current-class, upcoming-class, completed-day, and class-free states.

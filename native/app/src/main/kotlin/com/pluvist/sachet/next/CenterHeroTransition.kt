@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -40,9 +41,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
@@ -231,6 +231,8 @@ internal class HeroSourceRegistration(
 ) {
     internal var pendingCaptureSession by mutableStateOf<OverlaySession?>(null)
     internal var isSourceHidden by mutableStateOf(false)
+    internal var visibleCourse: Course? = null
+    internal var visibleBoundsProvider: (() -> Rect?)? = null
 }
 
 /**
@@ -258,6 +260,9 @@ internal class OverlaySession(
     var captureLayer: GraphicsLayer? = null
     val progress = Animatable(0f)
     var job: Job? = null
+
+    val isLessonCard: Boolean
+        get() = stack.size == 1 && stack.firstOrNull() is DetailRoute.CourseLesson
 
     private var cachedFraction = Float.NaN
     private var cachedSrc = Rect.Zero
@@ -353,7 +358,20 @@ internal class HeroTransitionController {
         return best
     }
 
-    fun foregroundProgress(): Float = foregroundSession?.progress?.value ?: maxProgress()
+    fun backdropAlpha(): Float = sessions.maxOfOrNull { session ->
+        val peak = if (session.isLessonCard) 0.52f else 0.42f
+        (session.progress.value / 0.52f).coerceIn(0f, 1f) * peak
+    } ?: 0f
+
+    fun openCourseAt(position: Offset, scope: CoroutineScope): Boolean {
+        val activeKey = foregroundSession?.sourceKey
+        val hit = sources.entries.firstOrNull { (key, source) ->
+            key != activeKey && source.visibleCourse != null &&
+                source.visibleBoundsProvider?.invoke()?.contains(position) == true
+        } ?: return false
+        openHero(hit.key, DetailRoute.CourseLesson(checkNotNull(hit.value.visibleCourse)), scope)
+        return true
+    }
 
     fun registerSource(key: String, registration: HeroSourceRegistration) {
         sources[key] = registration
@@ -402,6 +420,7 @@ internal class HeroTransitionController {
     fun openHero(key: String, route: DetailRoute, scope: CoroutineScope) {
         val existing = sessions.lastOrNull { it.sourceKey == key }
         if (existing != null) {
+            if (!existing.isClosing && existing.stack.lastOrNull() == route) return
             sessions.filter { it !== existing && !it.isClosing }.forEach { other ->
                 closeSession(other, scope)
             }
@@ -409,16 +428,16 @@ internal class HeroTransitionController {
                 sessions.remove(existing)
                 sessions.add(existing)
             }
+            val velocity = existing.progress.velocity
             existing.job?.cancel()
             existing.isClosing = false
             existing.pendingCapture = false
             if (existing.stack.lastOrNull() != route) {
                 existing.stack = listOf(route)
             }
-            refreshSessionBounds(existing)
             updateSourceState(key)
             existing.job = scope.launch {
-                animateSessionProgress(existing, target = 1f)
+                animateSessionProgress(existing, target = 1f, initialVelocity = velocity)
             }
             return
         }
@@ -465,7 +484,7 @@ internal class HeroTransitionController {
         }
     }
 
-    private suspend fun animateSessionProgress(session: OverlaySession, target: Float) {
+    private suspend fun animateSessionProgress(session: OverlaySession, target: Float, initialVelocity: Float = 0f) {
         if (session.transitionMode == OverlayTransitionMode.MatrixFlyOut) {
             val isOpen = target > 0.5f
             val baseDuration = if (isOpen) MATRIX_FLY_OPEN_DURATION_MS else MATRIX_FLY_CLOSE_DURATION_MS
@@ -478,7 +497,7 @@ internal class HeroTransitionController {
             )
         } else {
             val spec = if (target > 0.5f) ContainerOpenSpring else ContainerCloseSpring
-            session.progress.animateTo(target, animationSpec = spec)
+            session.progress.animateTo(target, animationSpec = spec, initialVelocity = initialVelocity)
         }
     }
 
@@ -547,17 +566,18 @@ internal class HeroTransitionController {
     }
 
     private fun closeSession(session: OverlaySession, scope: CoroutineScope) {
+        val velocity = session.progress.velocity
         session.job?.cancel()
         session.isClosing = true
         session.pendingCapture = false
-        refreshSessionBounds(session)
+        if (session.progress.value >= 0.999f) refreshSessionBounds(session)
         if (session.progress.value <= 0.002f) {
             sessions.remove(session)
             updateSourceState(session.sourceKey)
             return
         }
         session.job = scope.launch {
-            animateSessionProgress(session, target = 0f)
+            animateSessionProgress(session, target = 0f, initialVelocity = velocity)
             if (session.isClosing) {
                 sessions.remove(session)
                 updateSourceState(session.sourceKey)
@@ -568,11 +588,11 @@ internal class HeroTransitionController {
 
 internal val LocalHeroTransitionController = compositionLocalOf<HeroTransitionController?> { null }
 
-private fun computeBoundsFromCoords(root: LayoutCoordinates?, coords: LayoutCoordinates?): Rect? {
+private fun computeBoundsFromCoords(root: LayoutCoordinates?, coords: LayoutCoordinates?, clip: Boolean = false): Rect? {
     val c = coords ?: return null
     if (!c.isAttached) return null
     return if (root != null && root.isAttached) {
-        root.localBoundingBoxOf(c, clipBounds = false)
+        root.localBoundingBoxOf(c, clipBounds = clip)
     } else {
         c.boundsInRoot()
     }
@@ -589,6 +609,7 @@ internal fun Modifier.heroFlightSource(
     enabled: Boolean = true,
     controller: HeroTransitionController? = null,
     mode: OverlayTransitionMode = OverlayTransitionMode.CenterHero,
+    parallelCourse: Course? = null,
 ): Modifier = if (enabled) {
     this then HeroSourceElement(
         heroKey = key,
@@ -596,6 +617,7 @@ internal fun Modifier.heroFlightSource(
         cornerDp = cornerDp,
         explicitController = controller,
         preferredMode = mode,
+        parallelCourse = parallelCourse,
     )
 } else {
     this
@@ -607,6 +629,7 @@ private data class HeroSourceElement(
     val cornerDp: Float,
     val explicitController: HeroTransitionController?,
     val preferredMode: OverlayTransitionMode,
+    val parallelCourse: Course?,
 ) : ModifierNodeElement<HeroSourceNode>() {
     override fun create(): HeroSourceNode = HeroSourceNode(
         heroKey = heroKey,
@@ -614,10 +637,11 @@ private data class HeroSourceElement(
         cornerDp = cornerDp,
         explicitController = explicitController,
         preferredMode = preferredMode,
+        parallelCourse = parallelCourse,
     )
 
     override fun update(node: HeroSourceNode) {
-        node.updateSpec(heroKey, containerColor, cornerDp, explicitController, preferredMode)
+        node.updateSpec(heroKey, containerColor, cornerDp, explicitController, preferredMode, parallelCourse)
     }
 
     override fun InspectorInfo.inspectableProperties() {
@@ -633,6 +657,7 @@ private class HeroSourceNode(
     private var cornerDp: Float,
     private var explicitController: HeroTransitionController?,
     private var preferredMode: OverlayTransitionMode,
+    private var parallelCourse: Course?,
 ) : Modifier.Node(),
     CompositionLocalConsumerModifierNode,
     GlobalPositionAwareModifierNode,
@@ -662,12 +687,14 @@ private class HeroSourceNode(
         newCornerDp: Float,
         newExplicitController: HeroTransitionController?,
         newPreferredMode: OverlayTransitionMode,
+        newParallelCourse: Course?,
     ) {
         heroKey = newKey
         containerColor = newColor
         cornerDp = newCornerDp
         explicitController = newExplicitController
         preferredMode = newPreferredMode
+        parallelCourse = newParallelCourse
         if (isAttached) {
             syncRegistration()
         }
@@ -684,6 +711,7 @@ private class HeroSourceNode(
             existing.containerColor = containerColor
             existing.cornerDp = cornerDp
             existing.preferredMode = preferredMode
+            existing.visibleCourse = parallelCourse
             return
         }
         unregisterCurrent()
@@ -692,7 +720,10 @@ private class HeroSourceNode(
             containerColor = containerColor,
             cornerDp = cornerDp,
             preferredMode = preferredMode,
-        )
+        ).apply {
+            visibleCourse = parallelCourse
+            visibleBoundsProvider = { computeBoundsFromCoords(targetController.rootCoordinates, coords, clip = true) }
+        }
         activeController = targetController
         registeredKey = heroKey
         registration = reg
@@ -746,6 +777,16 @@ private data class MorphRectBoundsShape(
     }
 }
 
+// Keep the live RenderNodes during the closing spring. Move their layout out of hit testing
+// and undo that move only in drawing, so touches reach sibling screens underneath.
+private fun Modifier.departingOverlay(): Modifier = drawWithContent {
+    val content = this
+    withTransform({ translate(left = -2f * size.width) }) { content.drawContent() }
+}.layout { measurable, constraints ->
+    val child = measurable.measure(constraints)
+    layout(child.width, child.height) { child.place(x = child.width * 2, y = 0) }
+}
+
 /**
  * Renders one [OverlaySession] with continuous spring container expansion/collapse, rounded target page
  * corners ([targetCornerDp]), per-session isolated source capture layer, and Predictive Back transform.
@@ -765,7 +806,7 @@ internal fun OverlaySessionHost(
     val settledShape = remember(targetCornerDp) { RoundedCornerShape(targetCornerDp.dp) }
 
     val targetTrackerModifier = Modifier.onGloballyPositioned { coords ->
-        if (isCenteredCard && coords.isAttached) {
+        if (isCenteredCard && !session.isClosing && coords.isAttached) {
             val root = controller.rootCoordinates
             session.targetBounds = if (root != null && root.isAttached) {
                 root.localBoundingBoxOf(coords, clipBounds = false)
@@ -791,16 +832,7 @@ internal fun OverlaySessionHost(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(session) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (session.isClosing) {
-                            event.changes.forEach { it.consume() }
-                        }
-                    }
-                }
-            }
+            .then(if (session.isClosing) Modifier.departingOverlay() else Modifier)
             .then(
                 if (isMatrixFlyOut) {
                     Modifier

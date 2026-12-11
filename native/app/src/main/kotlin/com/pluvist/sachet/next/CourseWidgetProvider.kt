@@ -7,7 +7,6 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.text.SpannableString
 import android.text.Spanned
@@ -274,15 +273,7 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                 if (current != null) now + 60000 else tomorrow,
             ) + 1000
             val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            try {
-                if (Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms()) {
-                    alarm.setExact(AlarmManager.RTC, trigger, refreshIntent(context))
-                } else {
-                    alarm.set(AlarmManager.RTC, trigger, refreshIntent(context))
-                }
-            } catch (_: SecurityException) {
-                alarm.set(AlarmManager.RTC, trigger, refreshIntent(context))
-            }
+            alarm.set(AlarmManager.RTC, trigger, refreshIntent(context))
         }
     }
 }

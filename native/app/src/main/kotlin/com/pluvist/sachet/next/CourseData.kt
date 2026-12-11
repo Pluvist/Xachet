@@ -16,10 +16,25 @@ data class Course(
     val experimentGroupName: String = "",
 ) {
     val isCustom: Boolean get() = id.startsWith(CustomCourseCodec.ID_PREFIX)
-    val staggered: Boolean get() = routine == "staggered" ||
-        (routine == "auto" && (place.contains("逸夫楼") || place.contains("信息科技大楼")))
+    val staggered: Boolean get() = usesStaggeredLessonTimes(routine, place)
     fun interval(): Pair<LocalTime, LocalTime> =
         LessonTimes.start(first, staggered) to LessonTimes.end(last, staggered)
+}
+
+internal fun usesStaggeredLessonTimes(routine: String, place: String): Boolean =
+    routine == "staggered" ||
+        (routine == "auto" && ("逸夫楼" in place || "信息科技大楼" in place || "信科楼" in place))
+
+internal fun requireAvailableCourseTime(course: Course, schedule: List<Course>) {
+    val (start, end) = course.interval()
+    for (existing in schedule) {
+        if (existing.id == course.id || existing.weekday != course.weekday) continue
+        val firstSharedWeek = course.weeks.asSequence().filter { it in existing.weeks }.minOrNull() ?: continue
+        val (existingStart, existingEnd) = existing.interval()
+        require(start >= existingEnd || end <= existingStart) {
+            "第 ${firstSharedWeek} 周与「${existing.title}」上课时间重叠"
+        }
+    }
 }
 
 enum class ExperimentCourseImportResult {
@@ -66,14 +81,27 @@ internal fun extractBuildingName(place: String): String {
 }
 
 internal fun resolveAvailableBuildings(courses: List<Course>): List<String> {
-    val dynamic = courses.mapNotNull { c ->
+    val dynamic = courses.asSequence().filterNot { it.id.startsWith(CustomCourseCodec.ID_PREFIX) }.mapNotNull { c ->
         extractBuildingName(c.place).takeIf { it.isNotBlank() && it.length in 2..12 }
     }
-    return (dynamic + DefaultTeachingBuildings).distinct()
+    return (dynamic + DefaultTeachingBuildings.asSequence()).distinct().toList()
 }
 
 internal object CustomCourseCodec {
     const val ID_PREFIX = "custom-"
+    private val weekInput = Regex("""(\d{1,2})(?:\s*[-~～]\s*(\d{1,2}))?""")
+
+    fun parseWeekInput(raw: String): Set<Int>? {
+        val weeks = sortedSetOf<Int>()
+        for (part in raw.split(',', '，')) {
+            val match = weekInput.matchEntire(part.trim()) ?: return null
+            val start = match.groupValues[1].toInt()
+            val end = match.groupValues[2].toIntOrNull() ?: start
+            if (start !in 1..60 || end !in start..60) return null
+            weeks.addAll(start..end)
+        }
+        return weeks
+    }
 
     fun serialize(courses: List<Course>): String {
         val array = JSONArray()
@@ -402,6 +430,7 @@ object CourseParser {
 @Immutable
 data class DatedCourse(val course: Course, val start: Instant, val end: Instant,val section:Int=course.first) {
     fun startTime(zone:ZoneId=ZoneId.systemDefault())=start.atZone(zone).toLocalTime()
+    fun nextTimeLabel() = "下节 ${startTime()}"
     fun endTime(zone:ZoneId=ZoneId.systemDefault())=end.atZone(zone).toLocalTime()
 }
 @Immutable
@@ -411,25 +440,41 @@ data class CourseStatus(val current: DatedCourse?, val next: DatedCourse?, val t
 
 object CourseClock {
     /** Persist remaining actual teaching dates, including courses more than 60 days away. */
-    fun remainingTerm(courses:List<Course>,semester:LocalDate,first:LocalDate,zone:ZoneId):List<DatedCourse> =
-        courses.flatMap{course->course.weeks.map{week->
-            val start=semester.plusWeeks((week-1).toLong())
-            start.plusDays(Math.floorMod(course.weekday-start.dayOfWeek.value,7).toLong())
-        }}
-            .asSequence().filter{!it.isBefore(first)}.distinct().sorted()
-            .flatMap{date->onDate(courses,semester,date,zone).asSequence()}.toList()
+    fun remainingTerm(courses:List<Course>,semester:LocalDate,first:LocalDate,zone:ZoneId):List<DatedCourse> {
+        val lessons = buildList {
+            for (course in courses) {
+                if (course.weekday !in 1..7) continue
+                val weekdayOffset = Math.floorMod(course.weekday - semester.dayOfWeek.value, 7).toLong()
+                for (week in course.weeks) {
+                    val date = semester.plusWeeks(week.toLong() - 1).plusDays(weekdayOffset)
+                    if (!date.isBefore(first)) addSections(course, date, zone)
+                }
+            }
+        }
+        return lessons.sortedBy { it.start }
+    }
     fun week(date: LocalDate, semester: LocalDate) = Math.floorDiv(ChronoUnit.DAYS.between(semester, date).toInt(), 7) + 1
     fun onDate(courses: List<Course>, semester: LocalDate, date: LocalDate, zone: ZoneId): List<DatedCourse> {
         val week = week(date, semester)
-        return courses.filter { it.weekday == date.dayOfWeek.value && week in it.weeks }.flatMap { course ->
-            (course.first..course.last).map{section->
-                val start=LessonTimes.start(section,course.staggered);val end=LessonTimes.end(section,course.staggered)
-                DatedCourse(course, date.atTime(start).atZone(zone).toInstant(), date.atTime(end).atZone(zone).toInstant(),section)
+        val weekday = date.dayOfWeek.value
+        return buildList {
+            for (course in courses) {
+                if (course.weekday == weekday && week in course.weeks) addSections(course, date, zone)
             }
         }.sortedBy { it.start }
     }
+    private fun MutableList<DatedCourse>.addSections(course: Course, date: LocalDate, zone: ZoneId) {
+        val staggered = course.staggered
+        for (section in course.first..course.last) {
+            val start = date.atTime(LessonTimes.start(section, staggered)).atZone(zone).toInstant()
+            val end = date.atTime(LessonTimes.end(section, staggered)).atZone(zone).toInstant()
+            add(DatedCourse(course, start, end, section))
+        }
+    }
     fun status(courses: List<Course>, semester: LocalDate, now: Instant, zone: ZoneId = ZoneId.systemDefault()): CourseStatus {
-        val today = onDate(courses, semester, now.atZone(zone).toLocalDate(), zone)
+        return status(onDate(courses, semester, now.atZone(zone).toLocalDate(), zone), now)
+    }
+    internal fun status(today: List<DatedCourse>, now: Instant): CourseStatus {
         val current = today.firstOrNull { !now.isBefore(it.start) && now.isBefore(it.end) }
         val next = today.firstOrNull { if (current == null) it.start.isAfter(now) else !it.start.isBefore(current.end) }
         return CourseStatus(current, next, today)

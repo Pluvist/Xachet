@@ -1,25 +1,29 @@
 package com.pluvist.sachet.next
 
 object AcademicRequests {
+    internal const val SORT_NAME = "queryModel.sortName"
+    internal const val CURRENT_PAGE = "queryModel.currentPage"
+
     fun parameters(feature:String,input:Map<String,String>,now:Long=System.currentTimeMillis()):Map<String,String> {
-        val data=linkedMapOf("_search" to "false","nd" to now.toString(),"queryModel.currentPage" to "1",
-            "queryModel.sortOrder" to "asc","queryModel.sortName" to "","time" to "0")
+        val data=linkedMapOf("_search" to "false","nd" to now.toString(),CURRENT_PAGE to "1",
+            "queryModel.sortOrder" to "asc",SORT_NAME to "","time" to "0")
         fun value(vararg keys:String)=keys.firstNotNullOfOrNull{input[it]}.orEmpty()
         fun fields(vararg keys:String){keys.forEach{data[it]=value(it)}}
-        fun page(size:Int,sort:String=""){data["queryModel.showCount"]=size.toString();data["queryModel.sortName"]=sort}
+        // Sort expressions are raw form values. A trailing space is encoded as '+' on the wire.
+        fun page(size:Int,sort:String=""){data["queryModel.showCount"]=size.toString();data[SORT_NAME]=sort}
         when(feature) {
             "grades","exams","textbooks" -> {
                 data["xnm"]=value("xnm","cx_xnm","xnm_cx");data["xqm"]=value("xqm","cx_xqm","xqm_cx")
                 when(feature) {
                     "grades"->{fields("sfzgcj","kcbj");page(999)}
-                    "exams"->{fields("ksmcdmb_id","kch","kc","ksrq","kkbm_id");page(99,"kssj+")}
-                    "textbooks"->{fields("autocomplete","kch","jcmc","jczz","cbs","bbh","isbn");data["doType"]="query";page(100,"xnmmc,xqmmc,kcmc,jcmc+")}
+                    "exams"->{fields("ksmcdmb_id","kch","kc","ksrq","kkbm_id");page(99,"kssj ")}
+                    "textbooks"->{fields("autocomplete","kch","jcmc","jczz","cbs","bbh","isbn");data["doType"]="query";page(100,"xnmmc,xqmmc,kcmc,jcmc ")}
                 }
             }
-            "gpa"->{fields("qsXnxq","zzXnxq","xbx");page(50,"xh+")}
+            "gpa"->{fields("qsXnxq","zzXnxq","xbx");page(50,"xh ")}
             "cultivation"->{
                 data["njdm_id"]=value("nj_cx","njdm_id");data["jg_id"]=value("jg_id");data["zyh_id"]=value("zyh_id_cx","zyh_id")
-                fields("dlbs","currentPage_cx");page(1000,"zymc+")
+                fields("dlbs","currentPage_cx");page(1000,"zymc ")
             }
             "curriculum"->{fields("jyxdxnm","jyxdxqm","yxxdxnm","yxxdxqm","shzt","kch","jxzxjhxx_id","xdlx");page(1000,"jyxdxnm,jyxdxqm,kch ")}
             "classrooms" -> {
@@ -33,7 +37,7 @@ object AcademicRequests {
                 listOf("qszws","jszws").forEach{key->require(data[key].isNullOrBlank() || data[key]!!.toIntOrNull()?.let{it>=0}==true){ "座位数请输入非负整数" }}
                 val minimum=data["qszws"]?.toIntOrNull();val maximum=data["jszws"]?.toIntOrNull()
                 require(minimum==null || maximum==null || minimum<=maximum){ "最大座位数不能小于最小座位数" }
-                data["xqh_id"]=input["xqh_id"]?:"02";data["cdlb_id"]=input["cdlb_id"]?:"01";page(9999,"cdmc+")
+                data["xqh_id"]=input["xqh_id"]?:"02";data["cdlb_id"]=input["cdlb_id"]?:"01";page(9999,"cdmc ")
             }
             else->error("不支持的教务查询")
         }

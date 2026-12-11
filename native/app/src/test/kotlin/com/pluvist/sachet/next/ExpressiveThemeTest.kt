@@ -27,11 +27,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import androidx.compose.ui.geometry.Offset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -279,6 +282,52 @@ class ExpressiveThemeTest {
             assertFalse(sessionA.isClosing)
             assertTrue(sessionB.isClosing)
             assertTrue(controller.sessions.last() === sessionA)
+        } finally {
+            animScope.cancel()
+        }
+    }
+
+    @Test
+    fun timetableTapCanReplaceAndCatchACollapsingLesson() = runBlocking {
+        val frameClock = object : MonotonicFrameClock {
+            private var frameTime = 0L
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                delay(4)
+                frameTime += 16_000_000L
+                return onFrame(frameTime)
+            }
+        }
+        val animScope = CoroutineScope(coroutineContext + SupervisorJob() + frameClock)
+        try {
+            val controller = HeroTransitionController()
+            val courseA = Course("a", "课程甲", "教室甲", "", 1, 1, 2, setOf(1))
+            val courseB = Course("b", "课程乙", "教室乙", "", 2, 1, 2, setOf(1))
+            fun register(course: Course, bounds: Rect, visibleBounds: Rect) {
+                val source = HeroSourceRegistration({ bounds }, Color.Cyan, 12f).apply {
+                    visibleCourse = course
+                    visibleBoundsProvider = { visibleBounds }
+                }
+                controller.registerSource(course.id, source)
+            }
+            register(courseA, Rect(10f, 10f, 100f, 100f), Rect(10f, 10f, 100f, 70f))
+            register(courseB, Rect(200f, 10f, 300f, 100f), Rect(200f, 10f, 300f, 100f))
+
+            assertFalse(controller.openCourseAt(Offset(50f, 80f), animScope))
+            assertTrue(controller.openCourseAt(Offset(50f, 50f), animScope))
+            val sessionA = checkNotNull(controller.foregroundSession)
+            withTimeout(1000L) { while (sessionA.progress.value < 0.3f) delay(1L) }
+            val scrim = controller.backdropAlpha()
+            assertTrue(controller.openCourseAt(Offset(250f, 50f), animScope))
+            val sessionB = checkNotNull(controller.foregroundSession)
+            assertTrue(sessionA.isClosing)
+            assertEquals(DetailRoute.CourseLesson(courseB), sessionB.stack.single())
+            assertEquals(scrim, controller.backdropAlpha(), 0.0001f)
+
+            withTimeout(1000L) { while (sessionB.progress.value < 0.08f) delay(1L) }
+            assertTrue(controller.openCourseAt(Offset(50f, 50f), animScope))
+            assertSame(sessionA, controller.foregroundSession)
+            assertTrue(sessionB.isClosing)
+            assertFalse(sessionA.isClosing)
         } finally {
             animScope.cancel()
         }

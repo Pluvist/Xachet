@@ -21,16 +21,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -107,17 +113,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -146,6 +152,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -369,11 +376,11 @@ class MainActivity : ComponentActivity() {
                 vm.onForeground()
                 onPauseOrDispose {}
             }
-            val benchmarkFixture = BuildConfig.APPLICATION_ID.endsWith(".benchmark") &&
+            val benchmarkFixture = BuildConfig.BENCHMARK_FIXTURES &&
                 intent.getBooleanExtra("load_fixture", false)
-            val benchmarkGuide = BuildConfig.APPLICATION_ID.endsWith(".benchmark") &&
+            val benchmarkGuide = BuildConfig.BENCHMARK_FIXTURES &&
                 intent.getBooleanExtra("show_onboarding", false)
-            LaunchedEffect(benchmarkFixture) { if (benchmarkFixture) vm.loadBenchmarkFixture() }
+            if (benchmarkFixture) LaunchedEffect(vm) { vm.loadBenchmarkFixture() }
 
             val data by vm.state.collectAsStateWithLifecycle()
             val settings = remember(data.settingsSnapshot) { JSONObject(data.settingsSnapshot) }
@@ -437,8 +444,7 @@ class MainActivity : ComponentActivity() {
                         vm.onNotificationPermissionChanged()
                     }
                     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-                    val notificationsEnabled = settings.optBoolean("isEnableCourseLiveActivity", true) ||
-                        settings.optBoolean("isEnableCourseReminders", true)
+                    val notificationsEnabled = settings.optBoolean("isEnableCourseLiveActivity", true)
                     LaunchedEffect(
                         data.initialized,
                         data.hasSchedule,
@@ -447,7 +453,7 @@ class MainActivity : ComponentActivity() {
                         onboarding,
                         lifecycle,
                     ) {
-                        if (onboarding == false && !BuildConfig.APPLICATION_ID.endsWith(".benchmark")) {
+                        if (onboarding == false && !BuildConfig.BENCHMARK_FIXTURES) {
                             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                                 if (vm.shouldRequestNotificationPermission()) {
                                     runCatching {
@@ -503,9 +509,12 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
     if (selected !in PrimaryTabOrder) {
         selected = "home"
     }
-    var scheduleMode by rememberSaveable { mutableIntStateOf(0) }
+    val tabStates = rememberSaveableStateHolder()
 
     val hero = remember { HeroTransitionController() }
+    val windowWidth = LocalWindowInfo.current.containerSize.width
+    val scheduleDraft = remember(landscape, windowWidth) { ScheduleDraftState() }
+    var showTomatoFabMenu by remember { mutableStateOf(false) }
 
     val openHero: (String, DetailRoute) -> Unit = remember(hero, scope) {
         { heroKey, route -> hero.openHero(heroKey, route, scope) }
@@ -558,9 +567,21 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
     }
     val status by produceState(initialStatus, data.courses, semester, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var date: LocalDate? = null
+            var zone: java.time.ZoneId? = null
+            var lessons = emptyList<DatedCourse>()
             while (true) {
                 val now = Instant.now()
-                val next = CourseClock.status(data.courses, semester, now)
+                val currentZone = java.time.ZoneId.systemDefault()
+                val today = now.atZone(currentZone).toLocalDate()
+                if (today != date || currentZone != zone) {
+                    lessons = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        CourseClock.onDate(data.courses, semester, today, currentZone)
+                    }
+                    date = today
+                    zone = currentZone
+                }
+                val next = CourseClock.status(lessons, now)
                 value = next
                 val wake = listOfNotNull(next.current?.end, next.next?.start)
                     .minOrNull()
@@ -584,7 +605,11 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
     }
 
     val motionScheme = MaterialTheme.motionScheme
-    val onScheduleModeChange: (Int) -> Unit = remember { { scheduleMode = it } }
+    val draftShade by animateFloatAsState(
+        targetValue = if (scheduleDraft.selecting || scheduleDraft.draft != null) 1f else 0f,
+        animationSpec = motionScheme.fastEffectsSpec(),
+        label = "CourseDraftBackdrop",
+    )
 
     CompositionLocalProvider(LocalHeroTransitionController provides hero) {
         Box(
@@ -598,6 +623,7 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
                 }
                 .onGloballyPositioned { coords ->
                     hero.rootCoordinates = coords
+                    scheduleDraft.rootCoordinates = coords
                     hero.rootSize = coords.size
                 },
         ) {
@@ -621,6 +647,11 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
                                 clip = true
                                 shape = hero.backgroundShapeForCornerPx(cornerPx)
                             }
+                        } else {
+                            val draftDepth = draftShade
+                            scaleX = 1f - 0.014f * draftDepth
+                            scaleY = scaleX
+                            translationY = 5.dp.toPx() * draftDepth
                         }
                     }
                     .focusProperties { canFocus = !hero.hasForegroundSession },
@@ -668,7 +699,7 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
                         }
                         val railContentBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            RetainedTabs(selected = selected) { destination ->
+                            PrimaryTabTransition(selected, tabStates) { destination ->
                                 PrimaryTabScreen(
                                     destination = destination,
                                     isActive = selected == destination,
@@ -676,12 +707,12 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
                                     vm = vm,
                                     status = status,
                                     semester = semester,
+                                    scheduleDraft = scheduleDraft,
                                     contentPadding = PaddingValues(bottom = railContentBottom),
                                     showProfileButton = false,
                                     navigate = navigate,
                                     onOpenSlide = openSlide,
                                     onOpenHero = openHero,
-                                    onScheduleModeChange = onScheduleModeChange,
                                 )
                             }
                         }
@@ -691,7 +722,6 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
                     val cutoutInsets = WindowInsets.displayCutout.asPaddingValues()
                     val navigationInsets = WindowInsets.navigationBars.asPaddingValues()
                     val wide = widthSizeClass != WindowWidthSizeClass.Compact
-                    var showTomatoFabMenu by remember { mutableStateOf(false) }
                     val haptics = LocalHapticFeedback.current
 
                     LaunchedEffect(selected, hero.hasForegroundSession) {
@@ -861,7 +891,7 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
                         },
                     ) { innerPadding ->
                         Box(modifier = Modifier.fillMaxSize()) {
-                            RetainedTabs(selected = selected) { destination ->
+                            PrimaryTabTransition(selected, tabStates) { destination ->
                                 PrimaryTabScreen(
                                     destination = destination,
                                     isActive = selected == destination,
@@ -869,35 +899,53 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
                                     vm = vm,
                                     status = status,
                                     semester = semester,
+                                    scheduleDraft = scheduleDraft,
                                     contentPadding = innerPadding,
                                     showProfileButton = true,
                                     navigate = navigate,
                                     onOpenSlide = openSlide,
                                     onOpenHero = openHero,
-                                    onScheduleModeChange = onScheduleModeChange,
                                 )
                             }
-
-                            TomatoExpressiveFabMenu(
-                                visible = showTomatoFabMenu,
-                                endPadding = cutoutInsets.calculateEndPadding(layoutDirection) + 16.dp,
-                                bottomPadding = navigationInsets.calculateBottomPadding() +
-                                    FloatingToolbarDefaults.ScreenOffset + 76.dp,
-                                onDismiss = { showTomatoFabMenu = false },
-                                onQuickStartPomodoro = {
-                                    vm.focus.quickStartDefault(FocusTimerMode.Pomodoro)
-                                    selected = "tomato"
-                                    showTomatoFabMenu = false
-                                },
-                                onQuickStartLongTimer = {
-                                    vm.focus.quickStartDefault(FocusTimerMode.LongTimer)
-                                    selected = "tomato"
-                                    showTomatoFabMenu = false
-                                },
-                            )
                         }
                     }
                 }
+            }
+
+            if (!useNavigationRail) {
+                val cutoutInsets = WindowInsets.displayCutout.asPaddingValues()
+                val navigationInsets = WindowInsets.navigationBars.asPaddingValues()
+                val layoutDirection = LocalLayoutDirection.current
+                TomatoExpressiveFabMenu(
+                    visible = showTomatoFabMenu,
+                    endPadding = cutoutInsets.calculateEndPadding(layoutDirection) + 16.dp,
+                    bottomPadding = navigationInsets.calculateBottomPadding() +
+                        FloatingToolbarDefaults.ScreenOffset + 76.dp,
+                    onDismiss = { showTomatoFabMenu = false },
+                    onQuickStartPomodoro = {
+                        vm.focus.quickStartDefault(FocusTimerMode.Pomodoro)
+                        selected = "tomato"
+                        showTomatoFabMenu = false
+                    },
+                    onQuickStartLongTimer = {
+                        vm.focus.quickStartDefault(FocusTimerMode.LongTimer)
+                        selected = "tomato"
+                        showTomatoFabMenu = false
+                    },
+                )
+            }
+
+            scheduleDraft.style?.let { style ->
+                ScheduleDraftOverlay(
+                    state = scheduleDraft,
+                    courses = data.courses,
+                    shade = { draftShade },
+                    corner = style.corner,
+                    navigationClearance = style.navigationClearance,
+                    titleStyle = style.titleStyle,
+                    courseColor = { style.colors[it.title] ?: style.fallbackColor },
+                    onSave = { course, complete -> vm.saveCustomCourse(course, complete) },
+                )
             }
 
             HeroOverlayHost(
@@ -962,57 +1010,61 @@ private fun HeroOverlayHost(
 
     if (hero.sessions.isEmpty()) return
 
-    val centeredSession = foregroundSession?.takeIf {
-        it.stack.size == 1 && it.stack.lastOrNull() is DetailRoute.CourseLesson
-    }
-    val foregroundIsCentered = centeredSession != null
-    val centeredState = rememberUpdatedState(foregroundIsCentered)
+    val acceptsCourseTaps = rememberUpdatedState(foregroundSession?.isLessonCard == true)
     val scrimColor = MaterialTheme.colorScheme.scrim
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Combined backdrop dimming + background touch/accessibility shield on a single layer node.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clearAndSetSemantics {}
                 .graphicsLayer {
-                    val u = hero.foregroundProgress()
                     val backP = rootBackState.progress.value
-                    val targetMax = if (centeredState.value) 0.52f else 0.42f
-                    alpha = ((u / 0.52f).coerceIn(0f, 1f) * targetMax * (1f - 0.55f * backP))
-                        .coerceIn(0f, 0.56f)
+                    alpha = hero.backdropAlpha() * (1f - 0.55f * backP)
                 }
-                .background(scrimColor)
-                .pointerInput(hero) {
-                    awaitPointerEventScope {
-                        var downPos: Offset? = null
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            if (!hero.hasForegroundSession) {
-                                downPos = null
-                                continue
-                            }
-                            val first = event.changes.firstOrNull()
-                            if (first != null) {
-                                if (first.pressed && !first.previousPressed) {
-                                    downPos = if (first.isConsumed) null else first.position
-                                } else if (!first.pressed && first.previousPressed && downPos != null) {
-                                    if (centeredState.value &&
-                                        !first.isConsumed &&
-                                        (first.position - downPos).getDistance() < viewConfiguration.touchSlop
-                                    ) {
-                                        onCloseRoot()
-                                    }
-                                    downPos = null
-                                }
-                            }
-                            event.changes.forEach { it.consume() }
-                        }
-                    }
-                },
+                .background(scrimColor),
         )
+        if (foregroundSession != null) {
+            // Hit-test above departing cards and below the active card. A departing card's
+            // full-screen layer must not swallow the next tap on the timetable.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(2f)
+                    .clearAndSetSemantics {}
+                    .pointerInput(hero) {
+                        awaitPointerEventScope {
+                            var downPos: Offset? = null
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                if (!hero.hasForegroundSession) {
+                                    downPos = null
+                                    continue
+                                }
+                                val first = event.changes.firstOrNull()
+                                if (first != null) {
+                                    if (first.pressed && !first.previousPressed) {
+                                        downPos = if (first.isConsumed) null else first.position
+                                    } else if (!first.pressed && first.previousPressed && downPos != null) {
+                                        if (acceptsCourseTaps.value &&
+                                            !first.isConsumed &&
+                                            (first.position - downPos).getDistance() < viewConfiguration.touchSlop
+                                        ) {
+                                            if (!hero.openCourseAt(first.position, scope) && hero.hasForegroundSession) {
+                                                onCloseRoot()
+                                            }
+                                        }
+                                        downPos = null
+                                    }
+                                }
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    },
+            )
+        }
 
-        hero.sessions.forEachIndexed { idx, session ->
+        hero.sessions.forEach { session ->
             androidx.compose.runtime.key(session.id) {
                 val sessionTopRoute = session.stack.lastOrNull()
                 if (sessionTopRoute != null) {
@@ -1046,7 +1098,11 @@ private fun HeroOverlayHost(
                         isCenteredCard = isCenteredSession,
                         targetContainerColor = targetBg,
                         targetCornerDp = targetCornerDp,
-                        modifier = Modifier.zIndex(if (session.isClosing) idx * 0.01f else 10f + idx * 0.01f),
+                        modifier = if (session.isClosing) {
+                            Modifier.zIndex(0.5f).focusProperties { canFocus = false }.clearAndSetSemantics {}
+                        } else {
+                            Modifier.zIndex(10f)
+                        },
                         matrixFlyOutLayer = { srcRect, progressProvider ->
                             HomeMatrixFlyOutOverlay(
                                 data = data,
@@ -1165,12 +1221,12 @@ private fun PrimaryTabScreen(
     vm: SachetViewModel,
     status: CourseStatus,
     semester: LocalDate,
+    scheduleDraft: ScheduleDraftState,
     contentPadding: PaddingValues,
     showProfileButton: Boolean = true,
     navigate: (String) -> Unit,
     onOpenSlide: (DetailRoute) -> Unit,
     onOpenHero: (String, DetailRoute) -> Unit,
-    onScheduleModeChange: (Int) -> Unit,
 ) {
     when (destination) {
         "home" -> HomePage(
@@ -1186,7 +1242,6 @@ private fun PrimaryTabScreen(
             semester = semester,
             status = status,
             appearanceSnapshot = data.appearanceSnapshot,
-            settingsSnapshot = data.settingsSnapshot,
             colors = data.colors,
             uiScalePercent = remember(data.settingsSnapshot) {
                 resolveXachetUiScalePercent(
@@ -1196,15 +1251,15 @@ private fun PrimaryTabScreen(
             isActive = isActive,
             refreshing = data.loading && data.reloadFromClick,
             refreshRevision = data.reloadRevision,
+            draftState = scheduleDraft,
             contentPadding = contentPadding,
-            onModeChange = onScheduleModeChange,
             onOpenStatus = { heroKey -> onOpenHero(heroKey, DetailRoute.CourseStatus) },
             onOpenLesson = { course, heroKey -> onOpenHero(heroKey, DetailRoute.CourseLesson(course)) },
             onOpenDay = { date, heroKey -> onOpenHero(heroKey, DetailRoute.CourseDay(date)) },
             onRoutineChange = { course, routine -> vm.setRoutine(course, routine) },
             onScaleCommit = { vm.setCardHeight(it) },
             onRefresh = { vm.refresh(fromClick = true) },
-            onAddCustomCourse = { course -> vm.saveCustomCourse(course) },
+            onAddCustomCourse = { course, complete -> vm.saveCustomCourse(course, complete) },
             syncNotice = data.scheduleNotice,
             syncNoticeIsError = data.scheduleNoticeIsError,
             onDismissSyncNotice = vm::dismissScheduleNotice,
@@ -1224,7 +1279,6 @@ private fun PrimaryTabScreen(
                 onUpdateSettings = { vm.focus.updateSettings(it) },
                 onOpenClassrooms = { onOpenHero("tomato-classrooms", DetailRoute.Query("classrooms")) },
                 onOpenCourseStatus = { onOpenHero("tomato-course-status", DetailRoute.CourseStatus) },
-                onDeleteRecord = { vm.focus.deleteRecord(it) },
                 onDismissFeedback = { vm.focus.dismissFeedback() },
             )
         }
@@ -1505,98 +1559,50 @@ private fun TomatoFabMenuItemPill(
 private val PrimaryTabOrder = mapOf("home" to 0, "schedule" to 1, "tomato" to 2, "profile" to 3)
 
 @Composable
-private fun RetainedTabs(
+private fun PrimaryTabTransition(
     selected: String,
+    stateHolder: SaveableStateHolder,
     content: @Composable (String) -> Unit,
 ) {
-    val mounted = remember { mutableStateListOf(selected) }
-    if (selected !in mounted) mounted.add(selected)
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(500L)
-        if ("schedule" !in mounted) {
-            mounted.add("schedule")
-        }
-    }
-    var lastSelected by remember { mutableStateOf(selected) }
-    var outgoingTab by remember { mutableStateOf<String?>(null) }
-    if (selected != lastSelected) {
-        outgoingTab = lastSelected
-        lastSelected = selected
-    }
-    val activeIndex = PrimaryTabOrder[selected] ?: 0
-    val selectedState = rememberUpdatedState(selected)
-    val outgoingState = rememberUpdatedState(outgoingTab)
+    // Restoring the focus tab after process death still needs a visible entrance.
+    val tabState = remember { MutableTransitionState<String?>(selected.takeUnless { it == "tomato" }) }
+    tabState.targetState = selected
+    val transition = rememberTransition(tabState, label = "PrimaryTab")
     val spatialSpec = ExpressiveMotion.spatialFast<Float>()
     val effectsSpec = ExpressiveMotion.effectsFast<Float>()
-    val alphaStates = remember { HashMap<String, State<Float>>(4) }
+    val slideSpec = ExpressiveMotion.spatialFast<androidx.compose.ui.unit.IntOffset>()
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        mounted.forEach { destination ->
-            androidx.compose.runtime.key(destination) {
-                val active = destination == selected
-                val isOutgoing = !active && destination == outgoingTab
-                val activeState = rememberUpdatedState(active)
-                val tabIndex = PrimaryTabOrder[destination] ?: 0
-                val targetSlot = (tabIndex - activeIndex).coerceIn(-1, 1).toFloat()
-
-                val alphaState = animateFloatAsState(
-                    targetValue = if (active) 1f else 0f,
-                    animationSpec = effectsSpec,
-                    label = "TabAlpha-$destination",
-                )
-                alphaStates[destination] = alphaState
-                val scaleState = animateFloatAsState(
-                    targetValue = if (active) 1f else 0.96f,
-                    animationSpec = spatialSpec,
-                    label = "TabScale-$destination",
-                )
-                val slideSlotState = animateFloatAsState(
-                    targetValue = targetSlot,
-                    animationSpec = spatialSpec,
-                    label = "TabSlide-$destination",
-                )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .zIndex(
-                            when {
-                                active -> 1f
-                                isOutgoing -> 0.5f
-                                else -> 0f
-                            },
-                        )
-                        .graphicsLayer {
-                            val a = alphaState.value
-                            val incomingAlpha = alphaStates[selectedState.value]?.value ?: 1f
-                            // Only blend one offscreen alpha layer at a time (the incoming active tab)
-                            // and keep strictly the outgoing tab behind it so a third mounted tab never flashes.
-                            alpha = when {
-                                activeState.value -> a
-                                destination == outgoingState.value && incomingAlpha < 0.995f -> 1f
-                                else -> 0f
-                            }
-                            val s = scaleState.value
-                            scaleX = s
-                            scaleY = s
-                            transformOrigin = TransformOrigin.Center
-                            translationX = slideSlotState.value * size.width * 0.08f
-                        }
-                        .focusProperties { canFocus = activeState.value }
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    if (!activeState.value) {
-                                        event.changes.forEach { it.consume() }
-                                    }
-                                }
+    transition.AnimatedContent(
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            val from = initialState?.let(PrimaryTabOrder::get) ?: 0
+            val to = targetState?.let(PrimaryTabOrder::get) ?: 0
+            val direction = if (to >= from) 1 else -1
+            val enter = fadeIn(effectsSpec) + scaleIn(spatialSpec, initialScale = 0.96f) +
+                slideInHorizontally(slideSpec) { (it * 0.08f * direction).toInt() }
+            val exit = scaleOut(spatialSpec, targetScale = 0.96f) +
+                slideOutHorizontally(slideSpec) { (-it * 0.08f * direction).toInt() }
+            (enter togetherWith (exit + ExitTransition.KeepUntilTransitionsFinished)).using(null)
+        },
+    ) { destination ->
+        if (destination == null) return@AnimatedContent
+        val active = destination == selected
+        Box(
+            modifier = Modifier.fillMaxSize().then(
+                if (active) Modifier else Modifier
+                    .focusProperties { canFocus = false }
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
                             }
                         }
-                        .then(if (!active) Modifier.clearAndSetSemantics {} else Modifier),
-                ) {
-                    content(destination)
-                }
+                    }
+                    .clearAndSetSemantics {},
+            ),
+        ) {
+            stateHolder.SaveableStateProvider(destination) {
+                content(destination)
             }
         }
     }

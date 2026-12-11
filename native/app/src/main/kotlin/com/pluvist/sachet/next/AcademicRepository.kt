@@ -30,7 +30,7 @@ data class Account(val name:String="",val studentID:String="",val cookie:String=
 
 /** Uses the original MIT secure-storage implementation, without a Flutter engine. */
 class AccountStore(context: Context) {
-    private val secure = FlutterSecureStorage(context.applicationContext, hashMapOf())
+    private val secure = FlutterSecureStorage(context.applicationContext)
     @Synchronized fun read(): Account {
         fun field(name:String)=secure.read(secure.addPrefixToKey(name)).orEmpty()
         val snapshot=field("sessionZF")
@@ -78,8 +78,8 @@ class AcademicHttp {
     fun authenticated(path:String,cookie:String,form:Map<String,String>?=null,timeoutMillis:Int=30_000):String {
         val response=request(path,cookie,form,timeoutMillis)
         if(response.status in listOf(301,302,303,307,308,401,901) || AcademicProtocol.isLoginPage(response.body)) throw SessionExpired()
-        check(response.status==200) { "教务系统请求失败（${response.status}）" }
         AcademicProtocol.checkAvailability(response.body)
+        check(response.status==200) { "教务系统请求失败（${response.status}）" }
         return response.body
     }
     fun verifyProfile(cookie:String):Account {
@@ -169,7 +169,7 @@ data class ScheduleImportDefaults(val form:ScheduleFormSelection,val defaultXnm:
 class AcademicRepository(private val context:Context) {
     @Volatile private var uiBenchmark:AcademicUiBenchmark?=null
     internal fun installUiBenchmark() {
-        check(BuildConfig.APPLICATION_ID.endsWith(".benchmark"))
+        check(BuildConfig.BENCHMARK_FIXTURES)
         uiBenchmark=AcademicUiBenchmark(context)
     }
     val accounts=AccountStore(context)
@@ -177,6 +177,7 @@ class AcademicRepository(private val context:Context) {
     private val sessionLock=Mutex()
     private val refreshLock=Mutex()
     companion object {
+        private val transcriptLock = Mutex()
         private val scheduleDataLock=Any()
         private val settingsDataLock=Any()
     }
@@ -202,14 +203,6 @@ class AcademicRepository(private val context:Context) {
         if(!file.isFile)return@withContext emptyMap()
         val objectValue=JSONObject(file.readText())
         objectValue.keys().asSequence().associateWith{objectValue.getString(it)}
-    }
-    suspend fun importColors(body:String):Map<String,String> = withContext(Dispatchers.IO) {
-        val value=JSONObject(body)
-        value.keys().forEach{android.graphics.Color.parseColor(value.getString(it))}
-        val file=AtomicFile(File(context.filesDir,"native-colors.json"));val output=file.startWrite()
-        try{output.write(body.toByteArray());file.finishWrite(output)}catch(e:Throwable){file.failWrite(output);throw e}
-        updateSettings("保存配色失败"){it.put("courseColorFilePath",file.baseFile.path)}
-        colors()
     }
     fun hasSchedule()=File(context.filesDir,"native-schedule.json").exists() ||
         settings().optString("classScheduleFilePath").takeIf{it.isNotBlank()}?.let{File(it).isFile}==true ||
@@ -241,18 +234,8 @@ class AcademicRepository(private val context:Context) {
         AcademicProtocol.form(feature.key,http.authenticated(feature.index,account.cookie))
     }
     suspend fun choices(feature:QueryFeature)=form(feature).choices
-    private fun fetchRows(path:String,account:Account,data:Map<String,String>,timeout:Int=30_000):List<JSONObject> {
-        val result=mutableListOf<JSONObject>()
-        var page=1
-        do {
-            val (rows,total)=AcademicProtocol.rows(http.authenticated(path,account.cookie,data+("queryModel.currentPage" to page.toString()),timeout))
-            result.addAll(rows)
-            if(rows.isEmpty() || result.size>=total)break
-            page++
-            check(page<=100){ "记录数量过多，请缩小查询范围" }
-        }while(true)
-        return result
-    }
+    private fun fetchRows(path:String,account:Account,data:Map<String,String>,timeout:Int=30_000):List<JSONObject> =
+        AcademicProtocol.queryRows(data) { page -> http.authenticated(path,account.cookie,page,timeout) }
     suspend fun query(feature:QueryFeature,parameters:Map<String,String>):List<JSONObject> = uiBenchmark?.cached(feature)?.rows ?: authorized { account ->
         val data=AcademicRequests.parameters(feature.key,parameters)
         val result=if(feature.key=="classrooms" && parameters["view"]=="day") {
@@ -433,6 +416,8 @@ class AcademicRepository(private val context:Context) {
             teacher=course.teacher.trim(),
         )
         synchronized(scheduleDataLock) {
+            val candidate = applyRoutines(listOf(normalized)).single()
+            requireAvailableCourseTime(candidate, cachedSnapshot())
             val nextCustom=readCustomCoursesSnapshot().filterNot{it.id==normalized.id}+normalized
             writeCustomCoursesSnapshot(nextCustom)
             cachedSnapshot().also{publish(it)}
@@ -451,14 +436,15 @@ class AcademicRepository(private val context:Context) {
     private fun routineKey(course:Course)=JSONArray(listOf((course.weekday-1)*5+(course.first-1)/2,course.title,course.teacher,course.place,course.last-course.first+1)).toString()
     private fun applyRoutines(courses:List<Course>):List<Course> {
         val overrides=settings().optJSONObject("courseRoutineOverrides")?:JSONObject()
-        return courses.map{it.copy(routine=overrides.optString(routineKey(it),"auto"))}
+        return courses.map{it.copy(routine=overrides.optString(routineKey(it),it.routine))}
     }
     suspend fun setRoutine(course:Course,routine:String):List<Course> = withContext(Dispatchers.IO) {
         synchronized(scheduleDataLock) {
         require(routine in setOf("auto","normal","staggered"))
+        if (course.isCustom) requireAvailableCourseTime(course.copy(routine = routine), cachedSnapshot())
         updateSettings("保存作息失败"){settings->
             val overrides=settings.optJSONObject("courseRoutineOverrides")?:JSONObject()
-            if(routine=="auto")overrides.remove(routineKey(course))else overrides.put(routineKey(course),routine)
+            if(routine=="auto" && !course.isCustom)overrides.remove(routineKey(course))else overrides.put(routineKey(course),routine)
             settings.put("courseRoutineOverrides",overrides)
         }
         cachedSnapshot().also{publish(it)}
@@ -494,12 +480,21 @@ class AcademicRepository(private val context:Context) {
             cachedSnapshot().also{publish(it)}
         }
     }
-    suspend fun transcriptTypes():List<Pair<String,String>> = authorized { account ->
+    suspend fun transcriptTypes():List<Pair<String,String>> = uiBenchmark?.transcriptTypes ?: authorized { account ->
         val html=http.authenticated("bysxxcx/xscjzbdy_dyXscjzbView.html?dyly=dy&time=${System.currentTimeMillis()}&gnmkdm=N558020",account.cookie,
             listOf("jg_id","zyh_id","bh_id","njdm_id").associate{"mapper[$it]" to it})
         Jsoup.parse(html).select("select#gsdygx option").map{it.attr("value") to it.text()}.filter{it.first.isNotBlank()&&it.second.isNotBlank()}.also{require(it.isNotEmpty()){ "未读取到成绩单格式" }}
     }
-    suspend fun transcript(type:String):File = authorized { account ->
+    suspend fun transcript(type: String): File {
+        uiBenchmark?.let { benchmark ->
+            return withContext(Dispatchers.IO) { benchmark.transcript() }
+        }
+        return transcriptLock.withLock {
+            authorized { account -> downloadTranscript(type, account) }
+        }
+    }
+
+    private fun downloadTranscript(type: String, account: Account): File {
         require(type.isNotBlank()) { "请选择成绩单格式" }
         val params=listOf("ids","bdykcxzDms","cytjkcxzDms","cytjkclbDms","cytjkcgsDms","bjgbdykcxzDms","bjgbdyxxkcxzDms","djksxmDms","cjbzmcDms","zdyfsxmDms","bdymaxcjbzmcDms","cjdySzxs").associateWith{""}+mapOf("gsdygx" to type,"wjlx" to "pdf")
         val rawLink=http.authenticated("bysxxcx/xscjzbdy_dyList.html?gnmkdm=N558020",account.cookie,params)
@@ -510,12 +505,25 @@ class AcademicRepository(private val context:Context) {
         try {
             if(connection.responseCode in listOf(302,901))throw SessionExpired()
             check(connection.responseCode==200) { "成绩单下载失败" }
-            val bytes=connection.inputStream.use{it.readBytes()}
-            if(!bytes.take(5).toByteArray().contentEquals("%PDF-".toByteArray())) {
-                if(String(bytes.take(2048).toByteArray()).contains("yhm"))throw SessionExpired()
-                error("教务返回的文件不是 PDF")
+            val file = File(context.cacheDir, "sachet-transcript.pdf")
+            connection.inputStream.buffered().use { input ->
+                val header = input.readNBytes(2048)
+                if (!header.decodeToString(0, minOf(header.size, 5)).startsWith("%PDF-")) {
+                    if (header.decodeToString().contains("yhm")) throw SessionExpired()
+                    error("教务返回的文件不是 PDF")
+                }
+                val atomic = AtomicFile(file)
+                val output = atomic.startWrite()
+                try {
+                    output.write(header)
+                    input.copyTo(output)
+                    atomic.finishWrite(output)
+                } catch (error: Throwable) {
+                    atomic.failWrite(output)
+                    throw error
+                }
             }
-            File(context.cacheDir,"sachet-transcript.pdf").apply{writeBytes(bytes)}
+            return file
         } finally{connection.disconnect()}
     }
     suspend fun curriculum(majorId:String):List<JSONObject> = authorized { account ->
@@ -548,7 +556,7 @@ class AcademicRepository(private val context:Context) {
     suspend fun writeManagedFile(value:ManagedDataFile,body:String)=withContext(Dispatchers.IO){
         when(value.kind){
             "schedule"->if(body.trimStart().startsWith("["))CourseParser.fromLegacy(body)else CourseParser.fromServer(body)
-            "colors"->{val json=JSONObject(body);json.keys().forEach{android.graphics.Color.parseColor(json.getString(it))}}
+            "colors"->error("旧课程配色文件仅供查看")
             else->org.json.JSONTokener(body).nextValue().also{require(it is JSONObject||it is JSONArray){"请输入有效的 JSON 数据"}}
         }
         val file=AtomicFile(managedFile(value));val output=file.startWrite()
@@ -566,7 +574,6 @@ class AcademicRepository(private val context:Context) {
             .put("themeColor",settings.optString("themeColor","#9F181E"))
             .put("useDynamicColor",settings.optBoolean("useDynamicColor",false))
             .put("liveActivityEnabled",settings.optBoolean("isEnableCourseLiveActivity",true))
-            .put("reminderEnabled",settings.optBoolean("isEnableCourseReminders",true))
         val lessons=JSONArray(); val zone=ZoneId.systemDefault(); val first=LocalDate.now().minusDays(1)
         CourseClock.remainingTerm(courses,semester,first,zone).forEach {
             lessons.put(JSONObject().put("title",it.course.title).put("place",it.course.place).put("start",it.start.toEpochMilli()).put("end",it.end.toEpochMilli())

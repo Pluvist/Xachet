@@ -26,7 +26,6 @@ import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
@@ -78,7 +77,6 @@ internal fun appIcon(key: String): ImageVector = when (key) {
     "source" -> Icons.Rounded.Code
     "semester" -> Icons.Rounded.CalendarMonth
     "activity" -> Icons.Rounded.Timelapse
-    "reminders" -> Icons.Rounded.NotificationsActive
     "theme" -> Icons.Rounded.DarkMode
     "accent" -> Icons.Rounded.ColorLens
     else -> Icons.Rounded.AutoAwesome
@@ -92,7 +90,7 @@ internal fun appIconContainerPair(key: String): Pair<Color, Color> {
             scheme.primaryContainer to scheme.onPrimaryContainer
         "textbooks", "grades", "course_done", "activity", "fileManager", "library", "source" ->
             scheme.secondaryContainer to scheme.onSecondaryContainer
-        "exams", "gpa", "classrooms", "physics", "appearance", "accent", "theme", "widget", "reminders", "permissions", "files", "news", "mail", "website", "course_running" ->
+        "exams", "gpa", "classrooms", "physics", "appearance", "accent", "theme", "widget", "permissions", "files", "news", "mail", "website", "course_running" ->
             scheme.tertiaryContainer to scheme.onTertiaryContainer
         "calendar", "logout" ->
             scheme.errorContainer to scheme.onErrorContainer

@@ -5,10 +5,16 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TomatoFocusTest {
+    @Test fun screenOffDefersTimerWorkUntilARelevantEvent() {
+        assertEquals(750L, focusTickDelayMillis(1250L, null, interactive = true))
+        assertNull(focusTickDelayMillis(1250L, null, interactive = false))
+        assertEquals(58750L, focusTickDelayMillis(1250L, 60000L, interactive = false))
+    }
     private val zone = ZoneId.of("Asia/Shanghai")
     private val today = LocalDate.of(2026, 11, 17)
 

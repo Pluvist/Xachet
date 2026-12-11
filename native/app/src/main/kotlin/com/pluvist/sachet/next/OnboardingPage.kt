@@ -39,12 +39,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
@@ -79,6 +77,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -383,7 +382,7 @@ private fun OnboardingWelcomeStep(onStart: () -> Unit) {
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.School,
+                            painter = painterResource(R.drawable.ic_launcher_foreground),
                             contentDescription = null,
                             modifier = Modifier.size(52.dp),
                         )
@@ -572,7 +571,7 @@ private fun OnboardingLoginStep(
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.extraLarge,
                 )
             } else {
                 OutlinedTextField(
@@ -583,7 +582,7 @@ private fun OnboardingLoginStep(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.extraLarge,
                 )
                 OutlinedTextField(
                     value = password,
@@ -601,7 +600,7 @@ private fun OnboardingLoginStep(
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.extraLarge,
                 )
                 ExpressiveSegmentedGroup {
                     ExpressiveSwitchRow(
@@ -684,7 +683,7 @@ private fun OnboardingPermissionStep(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "开启所需权限，让课前提醒和课程实时状态及时出现。你也可以稍后在设置中调整。",
+                text = "开启所需权限，让课程实时状态及时显示。你也可以稍后在设置中调整。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -842,17 +841,6 @@ internal fun PermissionStatusGroup(
             },
             granted = live?.get("promoted") == true,
             onClick = { onOpenSetting("live") },
-        ),
-        PermissionRowItem(
-            icon = Icons.Rounded.Alarm,
-            title = "准时提醒",
-            statusText = when {
-                status.isEmpty() -> "正在读取"
-                live?.get("exactAlarms") == true -> "已开启"
-                else -> "允许闹钟和提醒"
-            },
-            granted = live?.get("exactAlarms") == true,
-            onClick = { onOpenSetting("exactAlarms") },
         ),
         PermissionRowItem(
             icon = Icons.Rounded.BatteryChargingFull,

@@ -1,6 +1,10 @@
 package com.pluvist.sachet.next
 
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
 import android.util.AtomicFile
 import androidx.compose.runtime.Immutable
 import java.io.File
@@ -11,14 +15,19 @@ import java.util.UUID
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,6 +35,9 @@ internal enum class FocusTimerMode(val key: String, val label: String) {
     Pomodoro("pomodoro", "番茄计时"),
     LongTimer("long", "长计时"),
 }
+
+internal fun focusTickDelayMillis(elapsedMillis: Long, targetMillis: Long?, interactive: Boolean): Long? =
+    if (interactive) 1000L - elapsedMillis % 1000L else targetMillis?.let { (it - elapsedMillis).coerceAtLeast(1L) }
 
 internal enum class FocusPhase(val key: String, val label: String) {
     Focus("focus", "专注"),
@@ -94,7 +106,6 @@ internal data class FocusStatsSummary(
     val hourlyMinutes: IntArray,
     val goldenHourLabel: String,
     val tagBreakdown: List<FocusTagBreakdown>,
-    val recentRecords: List<FocusSessionRecord>,
 )
 
 @Immutable
@@ -174,24 +185,25 @@ internal object FocusStatsCalculator {
         today: LocalDate = LocalDate.now(),
         zone: ZoneId = ZoneId.systemDefault(),
     ): FocusStatsSummary {
-        val valid = records.filter { it.durationSeconds >= 5L }.sortedByDescending { it.endedAtMillis }
-        val todayMinutes = valid
-            .filter { Instant.ofEpochMilli(it.endedAtMillis).atZone(zone).toLocalDate() == today }
-            .sumOf { (it.durationSeconds / 60.0).roundToInt().coerceAtLeast(1) }
-
         val weekStart = today.with(java.time.DayOfWeek.MONDAY)
         val weekEnd = weekStart.plusDays(6)
         val monthStart = today.minusDays(29)
 
-        val scoped = valid.filter { rec ->
-            val date = Instant.ofEpochMilli(rec.endedAtMillis).atZone(zone).toLocalDate()
-            when (range) {
+        val scoped = ArrayList<FocusSessionRecord>()
+        val minutesByDate = HashMap<LocalDate, Int>(32)
+        for (record in records) {
+            if (record.durationSeconds < 5L) continue
+            val date = Instant.ofEpochMilli(record.endedAtMillis).atZone(zone).toLocalDate()
+            val minutes = (record.durationSeconds / 60.0).roundToInt().coerceAtLeast(1)
+            minutesByDate[date] = (minutesByDate[date] ?: 0) + minutes
+            val inScope = when (range) {
                 FocusStatsRange.Today -> date == today
-                FocusStatsRange.Week -> !date.isBefore(weekStart) && !date.isAfter(weekEnd)
-                FocusStatsRange.Month -> !date.isBefore(monthStart) && !date.isAfter(today)
+                FocusStatsRange.Week -> date in weekStart..weekEnd
+                FocusStatsRange.Month -> date in monthStart..today
             }
+            if (inScope) scoped.add(record)
         }
-
+        val todayMinutes = minutesByDate[today] ?: 0
         val totalSeconds = scoped.sumOf { it.durationSeconds }
         val totalMinutes = (totalSeconds / 60.0).roundToInt().let { m ->
             if (scoped.isNotEmpty() && m == 0) 1 else m
@@ -199,13 +211,6 @@ internal object FocusStatsCalculator {
         val pomodoroCount = scoped.count { it.mode == FocusTimerMode.Pomodoro }
         val longTimerCount = scoped.count { it.mode == FocusTimerMode.LongTimer }
         val avgMinutes = if (scoped.isEmpty()) 0 else (totalMinutes.toFloat() / scoped.size).roundToInt()
-
-        val minutesByDate = HashMap<LocalDate, Int>(32)
-        for (rec in valid) {
-            val d = Instant.ofEpochMilli(rec.endedAtMillis).atZone(zone).toLocalDate()
-            val mins = (rec.durationSeconds / 60.0).roundToInt().coerceAtLeast(1)
-            minutesByDate[d] = (minutesByDate[d] ?: 0) + mins
-        }
 
         val weekBuckets = (0 until 7).map { offset ->
             val d = weekStart.plusDays(offset.toLong())
@@ -242,7 +247,7 @@ internal object FocusStatsCalculator {
             "待记录"
         }
 
-        val tagBreakdown = scoped
+        val tagBreakdown = scoped.sortedByDescending { it.endedAtMillis }
             .groupBy { it.tag.ifBlank { "专注学习" } }
             .map { (tag, list) ->
                 val sec = list.sumOf { it.durationSeconds }
@@ -278,7 +283,6 @@ internal object FocusStatsCalculator {
             hourlyMinutes = hourlyMinutes,
             goldenHourLabel = goldenHourLabel,
             tagBreakdown = tagBreakdown,
-            recentRecords = scoped.take(20),
         )
     }
 }
@@ -358,6 +362,7 @@ internal class FocusTimerController(
 
     private val mutable = MutableStateFlow(FocusUiState())
     val state: StateFlow<FocusUiState> = mutable.asStateFlow()
+    private val notificationUpdates = Channel<Unit>(Channel.CONFLATED)
 
     private var runStartedAtMillis: Long = 0L
     private var accumulatedBeforePauseMillis: Long = 0L
@@ -365,6 +370,17 @@ internal class FocusTimerController(
 
     init {
         FocusLiveActivity.bindController(this)
+        scope.launch(Dispatchers.IO) {
+            for (update in notificationUpdates) FocusLiveActivity.sync(appContext, mutable.value)
+        }
+        scope.launch {
+            state.map { it.lastFeedback }.distinctUntilChanged().collectLatest { feedback ->
+                if (feedback != null) {
+                    delay(3200L)
+                    mutable.update { if (it.lastFeedback == feedback) it.copy(lastFeedback = null) else it }
+                }
+            }
+        }
         scope.launch(Dispatchers.IO) {
             val (settings, records) = synchronized(ioLock) {
                 val cfg = if (configFile.isFile) {
@@ -384,7 +400,7 @@ internal class FocusTimerController(
     }
 
     private fun syncLiveActivity() {
-        FocusLiveActivity.sync(appContext, mutable.value)
+        notificationUpdates.trySend(Unit)
     }
 
     fun quickStartDefault(mode: FocusTimerMode) {
@@ -633,12 +649,6 @@ internal class FocusTimerController(
         syncLiveActivity()
     }
 
-    fun deleteRecord(id: String) {
-        val nextRecords = mutable.value.records.filterNot { it.id == id }
-        mutable.update { it.copy(records = nextRecords) }
-        persistRecordsAsync(nextRecords)
-    }
-
     fun dismissFeedback() {
         mutable.update { it.copy(lastFeedback = null) }
     }
@@ -655,30 +665,51 @@ internal class FocusTimerController(
     private fun ensureTickerLocked() {
         tickerJob?.cancel()
         tickerJob = scope.launch {
-            while (isActive && mutable.value.isRunning) {
-                val now = System.currentTimeMillis()
-                var reached = false
-                var tickChanged = false
-                synchronized(controlLock) {
-                    val snap = mutable.value
-                    if (!snap.isRunning) return@synchronized
-                    val elapsedSec = currentTotalElapsedMillisLocked(now) / 1000L
-                    if (snap.mode == FocusTimerMode.Pomodoro && elapsedSec >= snap.targetSeconds) {
-                        onPomodoroTargetReachedLocked(snap, now)
-                        reached = true
-                    } else if (elapsedSec != snap.elapsedSeconds) {
-                        mutable.update { it.copy(elapsedSeconds = elapsedSec) }
-                        tickChanged = true
+            val screens = Channel<Unit>(Channel.CONFLATED)
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) { screens.trySend(Unit) }
+            }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_TIME_CHANGED)
+            }
+            val registered = runCatching {
+                appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            }.isSuccess
+            val power = appContext.getSystemService(PowerManager::class.java)
+            var wasInteractive = true
+            try {
+                while (isActive && mutable.value.isRunning) {
+                    val now = System.currentTimeMillis()
+                    val interactive = !registered || power?.isInteractive != false
+                    var reached = false
+                    var tickChanged = false
+                    val wait = synchronized(controlLock) {
+                        val snap = mutable.value
+                        if (!snap.isRunning) return@launch
+                        val elapsed = currentTotalElapsedMillisLocked(now)
+                        val target = if (snap.mode == FocusTimerMode.Pomodoro) snap.targetSeconds * 1000L else null
+                        if (target != null && elapsed >= target) {
+                            onPomodoroTargetReachedLocked(snap, now)
+                            reached = true
+                        } else if (elapsed / 1000L != snap.elapsedSeconds) {
+                            mutable.update { it.copy(elapsedSeconds = elapsed / 1000L) }
+                            tickChanged = true
+                        }
+                        focusTickDelayMillis(elapsed, target, interactive)
+                    }
+                    if (reached || (interactive && (tickChanged || !wasInteractive))) syncLiveActivity()
+                    if (reached) break
+                    wasInteractive = interactive
+                    if (wait == null) screens.receive() else {
+                        withTimeoutOrNull((now + wait - System.currentTimeMillis()).coerceAtLeast(1L)) {
+                            screens.receive()
+                        }
                     }
                 }
-                if (reached) {
-                    syncLiveActivity()
-                    break
-                }
-                if (tickChanged) {
-                    syncLiveActivity()
-                }
-                delay(250L)
+            } finally {
+                if (registered) appContext.unregisterReceiver(receiver)
             }
         }
     }

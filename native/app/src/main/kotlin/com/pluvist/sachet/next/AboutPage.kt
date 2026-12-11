@@ -47,20 +47,13 @@ private data class AboutReference(val title: String, val subtitle: String, val u
 
 private val references = listOf(
     AboutReference("上游 Sachet", "基于 Sachet 二次修改，感谢 wyvern1723 及其贡献者", "https://github.com/wyvern1723/sachet"),
-    AboutReference("MeiloX", "界面与交互参考", "https://github.com/NEORUAA/MeiloX"),
-    AboutReference("Glasmio", "历史原生组件与玻璃渲染参考", "https://github.com/NEORUAA/Glasmio"),
-    AboutReference("HyperCeiler", "引导页布局参考 · AGPL-3.0", "https://github.com/ReChronoRain/HyperCeiler"),
-    AboutReference("Cresto", "页面转场参考 · Apache-2.0", "https://github.com/Nevodev/Cresto"),
     AboutReference("Tomato", "浮窗底栏与标题栏字体参考 · GPL-3.0", "https://github.com/nsh07/Tomato"),
     AboutReference("Google Sans Flex", "英文字形与可变数字排印 · SIL OFL 1.1", "https://github.com/google/fonts"),
-    AboutReference("MiSans 可变字体", "本应用使用小米 MiSans 字体，字体版权归小米所有", "https://hyperos.mi.com/font/"),
 )
 
 private val legalDocs = listOf(
     "LICENSE" to "AGPL-3.0 许可",
     "LICENSE-MIT" to "Sachet 上游 MIT 许可",
-    "THIRD_PARTY_NOTICES.md" to "第三方声明",
-    "Cresto-LICENSE" to "Cresto Apache-2.0 许可",
     "GoogleSansFlex-LICENSE" to "Google Sans Flex OFL-1.1 许可",
 )
 

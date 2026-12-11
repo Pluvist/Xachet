@@ -82,6 +82,30 @@ object AcademicProtocol {
         val rows=(0 until items.length()).map { items.optJSONObject(it) ?: throw AcademicFailure("invalid-row","教务记录格式异常") }
         return rows to listOf("totalResult","totalCount","records").maxOf{root.optInt(it,rows.size)}
     }
+
+    internal fun queryRows(
+        parameters: Map<String, String>,
+        request: (Map<String, String>) -> String,
+    ): List<JSONObject> {
+        fun readPages(query: Map<String, String>): List<JSONObject> {
+            val result = mutableListOf<JSONObject>()
+            for (page in 1..100) {
+                val (records, total) = rows(request(query + (AcademicRequests.CURRENT_PAGE to page.toString())))
+                result.addAll(records)
+                if (records.isEmpty() || result.size >= total) return result
+            }
+            error("记录数量过多，请缩小查询范围")
+        }
+
+        try {
+            return readPages(parameters)
+        } catch (failure: AcademicFailure) {
+            if (failure.reason != "server-error" || parameters[AcademicRequests.SORT_NAME].isNullOrBlank()) throw failure
+            // Restart at page 1 because the server's default order can move rows between pages.
+            return readPages(parameters + (AcademicRequests.SORT_NAME to ""))
+        }
+    }
+
     fun transcriptUrl(body:String):String {
         val raw=body.trim()
         val decoded=if(raw.startsWith('"'))runCatching{JSONTokener(raw).nextValue() as String}.getOrElse{raw}else raw

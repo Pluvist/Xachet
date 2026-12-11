@@ -124,16 +124,12 @@ object CourseLiveActivity {
     fun supportsPromotion(): Boolean = Build.VERSION.SDK_INT >= 36
     fun status(context: Context): Map<String, Any> {
         val nm = manager(context)
-        val am = alarm(context)
         val promoted = Build.VERSION.SDK_INT >= 36 && nm != null &&
             runCatching { nm.canPostPromotedNotifications() }.getOrDefault(false)
-        val exactAlarms = Build.VERSION.SDK_INT < 31 ||
-            runCatching { am?.canScheduleExactAlarms() == true }.getOrDefault(false)
         return mapOf(
             "supported" to supportsPromotion(),
             "notifications" to notificationsAllowed(context),
             "promoted" to promoted,
-            "exactAlarms" to exactAlarms,
         )
     }
 
@@ -143,10 +139,6 @@ object CourseLiveActivity {
     }
 
     @Synchronized fun refresh(context: Context) {
-        // Reminders remain independent of the live-activity toggle and of today's
-        // live-card dismissal, while sharing the same offline lesson snapshot.
-        try { CourseReminder.refresh(context) }
-        catch (error: RuntimeException) { android.util.Log.w("CourseReminder", "Unable to reconcile reminders", error) }
         val now = System.currentTimeMillis()
         val data = data(context)
         val manager = manager(context) ?: return
@@ -178,15 +170,7 @@ object CourseLiveActivity {
         if (alarm != null) {
             runCatching { alarm.cancel(alarmIntent(context)) }
             if (trigger != null && trigger > now) {
-                try {
-                    if (Build.VERSION.SDK_INT >= 31 && !runCatching { alarm.canScheduleExactAlarms() }.getOrDefault(false))
-                        alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, alarmIntent(context))
-                    else if (Build.VERSION.SDK_INT >= 23)
-                        alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, alarmIntent(context))
-                    else alarm.setExact(AlarmManager.RTC_WAKEUP, trigger, alarmIntent(context))
-                } catch (_: SecurityException) {
-                    runCatching { alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, alarmIntent(context)) }
-                } catch (_: RuntimeException) { }
+                runCatching { alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, alarmIntent(context)) }
             }
         }
     }
@@ -213,15 +197,14 @@ object CourseLiveActivity {
     private fun stopCountdown(context: Context) {
         runCatching { context.stopService(Intent(context, CourseCountdownService::class.java)) }
     }
-    internal fun activeDeadline(context: Context): Long? {
-        val now = System.currentTimeMillis()
+    internal fun activeCountdownState(context: Context, now: Long): LiveCourseState? {
         val data = data(context)
         if (!data.optBoolean("liveActivityEnabled") || !data.optBoolean("ready") || !notificationsAllowed(context) ||
             prefs(context).getString("liveDismissedDay", "") == dayKey(now)) return null
         val state = CourseTimeline.resolve(now, CourseTimeline.lessons(data))
         return when {
-            state.phase == LiveCoursePhase.IN_CLASS -> state.current?.end
-            state.phase == LiveCoursePhase.WAITING && CourseTimeline.promote(state, now) -> state.next?.start
+            state.phase == LiveCoursePhase.IN_CLASS -> state
+            state.phase == LiveCoursePhase.WAITING && CourseTimeline.promote(state, now) -> state
             else -> null
         }
     }

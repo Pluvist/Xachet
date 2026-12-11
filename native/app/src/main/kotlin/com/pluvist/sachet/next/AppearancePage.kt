@@ -119,7 +119,7 @@ internal fun AppearancePage(
                             label = { Text(field.label, maxLines = 1) },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
-                            shape = MaterialTheme.shapes.large,
+                            shape = MaterialTheme.shapes.extraLarge,
                         )
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -143,7 +143,7 @@ internal fun AppearancePage(
                         ) {}
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
+                    shape = MaterialTheme.shapes.extraLarge,
                 )
             }
 

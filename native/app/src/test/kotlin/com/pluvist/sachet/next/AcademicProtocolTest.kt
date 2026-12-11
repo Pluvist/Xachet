@@ -47,6 +47,49 @@ class AcademicProtocolTest {
         assertTrue(AcademicProtocol.rows("{\"items\":[],\"totalResult\":0}").first.isEmpty())
         try{AcademicProtocol.rows("{\"message\":\"failed\"}");fail()}catch(e:AcademicFailure){assertEquals("missing-items",e.reason)}
     }
+    @Test fun sortFallbackRestartsPaginationWithTheSameFilters() {
+        val parameters = AcademicRequests.parameters("exams", mapOf("cx_xnm" to "2026", "cx_xqm" to "3"), 123L)
+        val requests = mutableListOf<Pair<String, String>>()
+        val rows = AcademicProtocol.queryRows(parameters) { form ->
+            val sort = form.getValue(AcademicRequests.SORT_NAME)
+            val page = form.getValue(AcademicRequests.CURRENT_PAGE)
+            requests += sort to page
+            assertEquals(parameters - AcademicRequests.SORT_NAME - AcademicRequests.CURRENT_PAGE,
+                form - AcademicRequests.SORT_NAME - AcademicRequests.CURRENT_PAGE)
+            when (sort to page) {
+                "kssj " to "1" -> """{"items":[{"id":"B"}],"totalResult":2}"""
+                "kssj " to "2" -> "<html><body>出错啦！系统运行异常，请稍后再试</body></html>"
+                "" to "1" -> """{"items":[{"id":"A"}],"totalResult":2}"""
+                "" to "2" -> """{"items":[{"id":"B"}],"totalResult":2}"""
+                else -> error("Unexpected request: $sort, page $page")
+            }
+        }
+        assertEquals(listOf("kssj " to "1", "kssj " to "2", "" to "1", "" to "2"), requests)
+        assertEquals(listOf("A", "B"), rows.map { it.getString("id") })
+    }
+    @Test fun sortFallbackRunsOnlyOnceAndPreservesPermissionErrors() {
+        val parameters = AcademicRequests.parameters("exams", emptyMap())
+        val errorPage = "<html><body>系统运行异常，请稍后再试</body></html>"
+        val requests = mutableListOf<String>()
+        val serverError = assertThrows(AcademicFailure::class.java) {
+            AcademicProtocol.queryRows(parameters) { form ->
+                requests += form.getValue(AcademicRequests.SORT_NAME)
+                errorPage
+            }
+        }
+        assertEquals("server-error", serverError.reason)
+        assertEquals(listOf("kssj ", ""), requests)
+
+        requests.clear()
+        val denied = assertThrows(AcademicFailure::class.java) {
+            AcademicProtocol.queryRows(parameters) { form ->
+                requests += form.getValue(AcademicRequests.SORT_NAME)
+                "<html><body>无功能权限</body></html>"
+            }
+        }
+        assertEquals("permission", denied.reason)
+        assertEquals(listOf("kssj "), requests)
+    }
     @Test fun curriculumParametersContainLegacyEmptyFilters() {
         val data=AcademicRequests.parameters("curriculum",mapOf("jxzxjhxx_id" to "plan"),123L)
         assertEquals("",data["jyxdxnm"]);assertEquals("",data["yxxdxqm"]);assertEquals("",data["xdlx"])
@@ -56,7 +99,7 @@ class AcademicProtocolTest {
     @Test fun cultivationDoesNotLeakUnrelatedHtmlSelectFilters() {
         val data=AcademicRequests.parameters("cultivation",mapOf("nj_cx" to "2026","jg_id" to "school","zyh_id_cx" to "major","jyxdxnm_cx" to "1990"))
         assertEquals("major",data["zyh_id"]);assertEquals("2026",data["njdm_id"])
-        assertEquals("zymc+",data["queryModel.sortName"]);assertFalse(data.containsKey("jyxdxnm_cx"))
+        assertFalse(data.containsKey("jyxdxnm_cx"))
     }
     @Test fun textbooksPreserveEmptyFilterFieldsAndOriginalPageSize() {
         val data=AcademicRequests.parameters("textbooks",mapOf("xnm_cx" to "2026","xqm_cx" to "3"))

@@ -2,29 +2,23 @@
 
 面向湘潭大学的 Android 原生教务与学习专注应用，基于 [Sachet](https://github.com/wyvern1723/sachet) 二次开发，由 **Pluvist** 修改与维护。感谢上游作者 **wyvern1723** 的开源贡献。
 
-Xachet 自 **0.19.78** 起以 Kotlin / Jetpack Compose 全量重写，**0.19.82** 起全面升级为 **Material 3 Expressive** 设计体系并换装全新平面香囊图标，集错峰课表、自定义课程、教务查询、番茄专注计时、实时活动（Live Updates / 流体云）与双尺寸桌面小组件于一体。
+Xachet 自 **0.19.78** 起使用 Kotlin / Jetpack Compose，采用 **Material 3 Expressive** 界面，提供错峰课表、自定义课程、教务查询、番茄专注计时、实时活动（Live Updates / 流体云）与双尺寸桌面小组件。
 
 [English](README_EN.md) · [构建说明](README_DEV.md) · [更新日志](CHANGELOG.md) · [AGPL-3.0](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
 ## 下载与安装
 
-**当前正式版：0.19.83（`versionCode 59`），要求 Android 13（API 33）及以上。**
-
-| 架构 | 适用设备 | 下载 |
-| --- | --- | --- |
-| arm64-v8a | 绝大多数现代 Android 手机与平板 | [ARM64 APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.83/xachet-v0.19.83-arm64-v8a.apk) |
-| armeabi-v7a | 运行 Android 13+ 的 32 位 ARM 设备 | [ARM v7a APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.83/xachet-v0.19.83-armeabi-v7a.apk) |
-| x86_64 | 64 位 x86 设备或模拟器 | [x86_64 APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.83/xachet-v0.19.83-x86_64.apk) |
+**当前正式版 0.19.84（`versionCode 60`）**，支持 Android 13（API 33）及以上。手机、平板和模拟器使用同一个安装包。[下载通用 APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.84/xachet-v0.19.84-universal.apk)
 
 - 校验和（`SHA256SUMS.txt`）与签名证书指纹（`SIGNING-CERTIFICATE.txt`）附于 [最新 Release](https://github.com/Pluvist/Xachet/releases/latest)。
-- 本版本包名为 `com.pluvist.xachet`，与 0.19.79–0.19.82 同包名同签名，可直接覆盖升级；早于 0.19.79（`com.pluvist.sachet.next`）或测试版 `.localtest` 为独立包名，不会自动迁移数据。
-- Android 12 及更早系统可使用历史版本 [0.19.77](https://github.com/Pluvist/Xachet/releases/tag/v0.19.77)。本版精简更新说明见 [发布说明](docs/releases/0.19.83.md)。
+- v0.19.79 至 v0.19.83 正式版可直接覆盖升级。更早版本（`com.pluvist.sachet.next`）、正式版（`com.pluvist.xachet`）与测试版（`.localtest`）分别保存数据。
+- Android 12 及更早系统可使用历史版本 [0.19.77](https://github.com/Pluvist/Xachet/releases/tag/v0.19.77)。本次改动见 [发布说明](docs/releases/0.19.84.md)。
 
 ## 核心特性
 
 ### 1. Material 3 Expressive 原生界面与新图标
-- **全新应用图标**：白色底衬上呈现谷歌风格四色渐变的纯平面香囊轮廓，搭配湘潭大学三拱门造型丝带，同步适配 Android 13+ 单色主题图标与启动图标。
-- **可变排版系统**：融合 `Google Sans Flex` 与小米 `MiSans` 可变字体，结合 Material 3 Expressive 弹性曲线与连续形状容器。
+- **应用图标**：白底湘水蓝博士帽，沿用引导页图形，支持 Android 13+ 单色主题图标。
+- **可变排版系统**：使用 `Google Sans Flex`，中文优先使用设备自带的 `MiSans`，其余设备使用系统中文字体。
 - **主题与全局缩放**：内置 **韶峰红**（`#9F181E`）、**湘水蓝**（`#014190`）与 **Legacy**（`#F5ABB9` / `#5BCFFA` 蓝粉双色）三套主题色预设，支持 Android 12+ 壁纸动态取色及浅色/深色/跟随系统模式；提供 `90% / 100% / 110% / 120%` 全局界面缩放调节（默认 `110%`）。
 
 ### 2. 主页、错峰课表与自定义课程
