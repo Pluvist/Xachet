@@ -363,6 +363,23 @@ internal class HeroTransitionController {
         (session.progress.value / 0.52f).coerceIn(0f, 1f) * peak
     } ?: 0f
 
+    val dissolve = CourseDissolveState()
+
+    fun courseOrigin(id: String, sourceKey: String? = null): CourseBarOrigin? {
+        fun capture(source: HeroSourceRegistration): CourseBarOrigin? {
+            if (source.visibleCourse?.id != id) return null
+            val rect = source.visibleBoundsProvider?.invoke() ?: return null
+            if (rect.isEmpty) return null
+            return CourseBarOrigin(
+                untransformBoundsFromBackground(rect, maxProgress()),
+                source.containerColor,
+                source.cornerDp * backgroundDensity,
+            )
+        }
+        return if (sourceKey != null) sources[sourceKey]?.let(::capture)
+        else sources.values.firstNotNullOfOrNull(::capture)
+    }
+
     fun openCourseAt(position: Offset, scope: CoroutineScope): Boolean {
         val activeKey = foregroundSession?.sourceKey
         val hit = sources.entries.firstOrNull { (key, source) ->

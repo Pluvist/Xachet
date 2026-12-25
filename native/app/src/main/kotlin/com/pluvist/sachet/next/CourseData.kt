@@ -14,11 +14,13 @@ data class Course(
     val isExperiment: Boolean = false,
     val experimentName: String = "",
     val experimentGroupName: String = "",
+    val exam: ExamTiming? = null,
 ) {
     val isCustom: Boolean get() = id.startsWith(CustomCourseCodec.ID_PREFIX)
-    val staggered: Boolean get() = usesStaggeredLessonTimes(routine, place)
+    val staggered: Boolean get() = exam == null && usesStaggeredLessonTimes(routine, place)
     fun interval(): Pair<LocalTime, LocalTime> =
-        LessonTimes.start(first, staggered) to LessonTimes.end(last, staggered)
+        if (exam != null) exam.start.toLocalTime() to exam.end.toLocalTime()
+        else LessonTimes.start(first, staggered) to LessonTimes.end(last, staggered)
 }
 
 internal fun usesStaggeredLessonTimes(routine: String, place: String): Boolean =
@@ -50,6 +52,8 @@ data class ScheduleRefreshResult(
     val experimentResult: ExperimentCourseImportResult = ExperimentCourseImportResult.NOT_REQUESTED,
     val experimentCourseCount: Int = 0,
     val experimentError: String? = null,
+    val examSyncFailed: Boolean = false,
+    val syncWarning: String? = null,
 )
 
 internal val DefaultTeachingBuildings: List<String> = listOf(
@@ -202,8 +206,9 @@ object CourseParser {
         return result
     }
 
-    fun fromServer(body: String): List<Course> {
-        val root = JSONObject(body)
+    fun fromServer(body: String): List<Course> = fromServer(JSONObject(body))
+
+    internal fun fromServer(root: JSONObject): List<Course> {
         val rows = root.getJSONArray("kbList")
         val regularCourses = (0 until rows.length()).map { index ->
             val row = rows.getJSONObject(index)
@@ -211,7 +216,7 @@ object CourseParser {
             val first = sections.firstOrNull() ?: error("课程节次为空")
             val last = sections.last()
             require(first in 1..11 && last in first..11) { "课程节次无效" }
-            val day = row.getString("xqj").toInt()
+            val day = row.optString("xqj").toInt()
             require(day in 1..7) { "课程星期无效" }
             val title = row.getString("kcmc")
             val place = optCleanString(row, "cdmc")
@@ -238,9 +243,10 @@ object CourseParser {
         return regularCourses + experimentCourses
     }
 
-    fun fromExperimentServer(body: String): List<Course> {
-        val root = JSONObject(body)
-        val items = root.optJSONArray("items") ?: return emptyList()
+    fun fromExperimentServer(body: String): List<Course> =
+        parseExperimentRows(JSONObject(body).optJSONArray("items") ?: JSONArray())
+
+    internal fun parseExperimentRows(items: JSONArray): List<Course> {
         if (items.length() == 0) return emptyList()
         val parsed = ArrayList<Course>(items.length())
         val seenIds = HashSet<String>(items.length() * 2)
@@ -464,6 +470,12 @@ object CourseClock {
         }.sortedBy { it.start }
     }
     private fun MutableList<DatedCourse>.addSections(course: Course, date: LocalDate, zone: ZoneId) {
+        course.exam?.let { exam ->
+            if (date == exam.start.toLocalDate()) {
+                add(DatedCourse(course, exam.start.atZone(zone).toInstant(), exam.end.atZone(zone).toInstant()))
+            }
+            return
+        }
         val staggered = course.staggered
         for (section in course.first..course.last) {
             val start = date.atTime(LessonTimes.start(section, staggered)).atZone(zone).toInstant()

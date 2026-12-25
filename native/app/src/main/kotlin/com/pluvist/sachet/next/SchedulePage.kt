@@ -10,7 +10,6 @@ import android.graphics.Paint
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -79,7 +78,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -126,8 +124,6 @@ import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.roundToInt
 
 private const val MAX_WEEKS = 60
@@ -156,29 +152,24 @@ private val StandardCoursePalette = listOf(
     Color(0xFF26A69A), // teal400
 )
 
-internal const val WEEK_TITLE_BOUNCE_TOTAL_DURATION_MS = 320
-internal const val WeekTitleBouncePeak = 1.26f
-internal val WeekTitleBounceInEasing = CubicBezierEasing(0.18f, 0.90f, 0.28f, 1.0f)
-internal val WeekTitleBounceSpring = spring<Float>(dampingRatio = 0.42f, stiffness = 400f)
+private const val WeekCharDurationMs = 390
+private const val WeekCharDelayMs = 52
+internal const val WeekTitleBouncePeak = 1.17f
 
-internal fun splitWeekTitleBounceUnits(title: String): List<String> =
-    title.map { it.toString() }.filter { it.isNotBlank() }
+internal fun weekTitleDuration(unitCount: Int) =
+    WeekCharDurationMs + (unitCount - 1).coerceAtLeast(0) * WeekCharDelayMs
 
 internal fun computeCharBounceScale(progress: Float, unitIndex: Int, unitCount: Int): Float {
-    if (progress <= 0f || progress >= 1f) return 1f
-    val count = unitCount.coerceAtLeast(1)
-    val localSpan = if (count <= 1) 1f else 1f / (1f + 0.5f * (count - 1).toFloat())
-    val start = if (count <= 1) 0f else unitIndex.toFloat() * 0.5f * localSpan
-    val localT = ((progress - start) / localSpan).coerceIn(0f, 1f)
-    if (localT <= 0f || localT >= 1f) return 1f
-    return if (localT < 0.44f) {
-        val u = WeekTitleBounceInEasing.transform((localT / 0.44f).coerceIn(0f, 1f))
-        1f + (WeekTitleBouncePeak - 1f) * u
-    } else {
-        val d = ((localT - 0.44f) / 0.56f).coerceIn(0f, 1f)
-        val env = (1f - d) * (1f - d)
-        val wave = cos(d * 1.6f * PI.toFloat())
-        1f + (WeekTitleBouncePeak - 1f) * env * wave
+    val time = progress * weekTitleDuration(unitCount) - unitIndex * WeekCharDelayMs
+    val t = (time / WeekCharDurationMs).coerceIn(0f, 1f)
+    // Meet with zero velocity at the peak, the slight undershoot and the final rest.
+    fun blend(start: Float, end: Float, fraction: Float): Float =
+        start + (end - start) * fraction * fraction * (3f - 2f * fraction)
+    return when {
+        t <= 0f || t >= 1f -> 1f
+        t < 0.38f -> blend(1f, WeekTitleBouncePeak, t / 0.38f)
+        t < 0.78f -> blend(WeekTitleBouncePeak, 0.984f, (t - 0.38f) / 0.4f)
+        else -> blend(0.984f, 1f, (t - 0.78f) / 0.22f)
     }
 }
 
@@ -366,9 +357,10 @@ internal fun SchedulePage(
     val weekIndex = remember(courses) { WeekCourseIndex(courses) }
     val baseBodyStyle = XachetTypeTokens.ScheduleGridText
     val scaleTypography = remember(uiScalePercent) { resolveScheduleScaleTypography(uiScalePercent) }
-    val cardStyle = remember(appearanceSnapshot, colors, courses, baseBodyStyle, scaleTypography) {
-        WeekCardStyle(appearance, colors, courses, baseBodyStyle, scaleTypography)
+    val cardStyle = remember(appearanceSnapshot, baseBodyStyle, scaleTypography) {
+        WeekCardStyle(appearance, baseBodyStyle, scaleTypography)
     }
+    val cardColors = remember(courses, colors) { resolveWeekColors(courses, colors) }
     val draftBarFallback = MaterialTheme.colorScheme.primaryContainer
     SideEffect {
         if (isActive) {
@@ -376,7 +368,7 @@ internal fun SchedulePage(
                 cardStyle.radiusDp.dp,
                 contentPadding.calculateBottomPadding(),
                 cardStyle.title,
-                cardStyle.colors,
+                cardColors,
                 draftBarFallback,
             )
         }
@@ -553,6 +545,7 @@ internal fun SchedulePage(
                                             scrollTrigger = if (week == currentWeek) openScrollTrigger else 0,
                                             availableWidth = paneWidth,
                                             style = cardStyle,
+                                            cardColors = cardColors,
                                             scaleTypography = scaleTypography,
                                             layoutCache = blockLayoutCache,
                                             normalAxis = normalAxisPaints,
@@ -577,6 +570,7 @@ internal fun SchedulePage(
                                     scrollTrigger = if (week == currentWeek) openScrollTrigger else 0,
                                     availableWidth = viewportWidth,
                                     style = cardStyle,
+                                    cardColors = cardColors,
                                     scaleTypography = scaleTypography,
                                     layoutCache = blockLayoutCache,
                                     normalAxis = normalAxisPaints,
@@ -669,40 +663,23 @@ private fun ScheduleTopBar(
     val targetWeekPage = (currentWeek - 1) / weeksPerPage
     val isCurrentTarget = mode != 0 || targetWeekPage == weekPager.currentPage
 
-    val bounceProgress = remember { Animatable(0f) }
-    var previousPage by remember { mutableIntStateOf(weekPager.currentPage) }
-    var previousActive by remember { mutableStateOf(isActive) }
-    var lastBecameActiveAt by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(weekPager.currentPage, targetWeekPage, mode, isActive) {
-        val justBecameActive = isActive && !previousActive
-        if (justBecameActive) {
-            lastBecameActiveAt = System.currentTimeMillis()
-        }
-        val current = weekPager.currentPage
-        val pageChanged = previousPage != current
-        previousPage = current
-        previousActive = isActive
-        val withinTabOpenReset = System.currentTimeMillis() - lastBecameActiveAt <= 220L
-        if (!isActive || justBecameActive) {
-            bounceProgress.snapTo(0f)
-        } else if (mode == 0 && !withinTabOpenReset && pageChanged && current == targetWeekPage) {
-            bounceProgress.snapTo(0f)
-            bounceProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = WEEK_TITLE_BOUNCE_TOTAL_DURATION_MS,
-                    easing = LinearEasing,
-                ),
-            )
-            bounceProgress.snapTo(0f)
-        }
-    }
-
     val topTitle = when (mode) {
         0 -> if (landscape) "第 $displayedWeekStart–${displayedWeekStart + 1} 周" else "第 $displayedWeekStart 周"
         else -> "学期总览"
     }
-    val titleUnitCount = remember(topTitle) { splitWeekTitleBounceUnits(topTitle).size }
+    val titleUnitCount = topTitle.count { !it.isWhitespace() }
+    val bounceProgress = remember { Animatable(0f) }
+    val settledPage = weekPager.settledPage
+    var previousPage by remember { mutableIntStateOf(settledPage) }
+    LaunchedEffect(settledPage, targetWeekPage, mode, isActive) {
+        val returned = previousPage != targetWeekPage && settledPage == targetWeekPage
+        previousPage = settledPage
+        bounceProgress.snapTo(0f)
+        if (isActive && mode == 0 && returned) {
+            bounceProgress.animateTo(1f, tween(weekTitleDuration(titleUnitCount), easing = LinearEasing))
+        }
+    }
+
     val weekMonday = remember(semester, displayedWeekStart) {
         semester.plusWeeks((displayedWeekStart - 1).toLong())
     }
@@ -731,10 +708,12 @@ private fun ScheduleTopBar(
                                 maxLines = 1,
                                 animateSize = false,
                                 modifier = Modifier.graphicsLayer {
-                                    val s = computeCharBounceScale(bounceProgress.value, unitIndex, titleUnitCount)
+                                    val s = if (mode == 0 && isCurrentTarget) {
+                                        computeCharBounceScale(bounceProgress.value, unitIndex, titleUnitCount)
+                                    } else 1f
                                     scaleX = s
                                     scaleY = s
-                                    translationY = -(s - 1f) * 6.dp.toPx()
+                                    translationY = -(s - 1f) * 14.dp.toPx()
                                 },
                             )
                         }
@@ -744,9 +723,9 @@ private fun ScheduleTopBar(
                     RollingNumberText(
                         text = "${weekMonday.monthValue}.${weekMonday.dayOfMonth}–" +
                             "${weekSunday.monthValue}.${weekSunday.dayOfMonth}" +
-                            if (displayedWeekStart == currentWeek) " · 本周" else "",
+                            if (isCurrentTarget) " · 本周" else "",
                         style = XachetTypeTokens.CondensedMeta,
-                        color = if (displayedWeekStart == currentWeek) {
+                        color = if (isCurrentTarget) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -853,6 +832,7 @@ private fun ScheduleTopBar(
 private data class CourseBlockLayoutKey(
     val title: String,
     val place: String,
+    val exam: Boolean,
     val widthPx: Int,
     val heightPx: Int,
 )
@@ -864,19 +844,26 @@ private class CourseBlockLayoutCache(
     private val style: WeekCardStyle,
     private val textMeasurer: TextMeasurer,
 ) {
-    private val cache = HashMap<CourseBlockLayoutKey, List<TextLayoutResult>>(128)
+    private val cache = object : LinkedHashMap<CourseBlockLayoutKey, List<TextLayoutResult>>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CourseBlockLayoutKey, List<TextLayoutResult>>) = size > 256
+    }
 
     fun measureOrGet(course: Course, widthPx: Int, heightPx: Int): List<TextLayoutResult> {
         if (widthPx <= 0 || heightPx <= 0) return emptyList()
-        val key = CourseBlockLayoutKey(course.title, course.place, widthPx, heightPx)
+        val key = CourseBlockLayoutKey(course.title, course.place, course.exam != null, widthPx, heightPx)
         return cache.getOrPut(key) {
+            val display = if (course.exam == null || "考试" in course.title) course else course.copy(title = "考试 · ${course.title}")
             val totalHeight = heightPx.toFloat()
-            var chosen = measureAttempt(course, widthPx, totalHeight, fontStep = 1.0f, extraLines = 0)
+            var chosen = measureAttempt(display, widthPx, totalHeight, fontStep = 1.0f, extraLines = 0)
             if (!chosen.second) {
                 for ((step, extra) in listOf(0.92f to 1, 0.85f to 2, 0.78f to 3)) {
-                    chosen = measureAttempt(course, widthPx, totalHeight, fontStep = step, extraLines = extra)
+                    chosen = measureAttempt(display, widthPx, totalHeight, fontStep = step, extraLines = extra)
                     if (chosen.second) break
                 }
+            }
+            // Prefer the actual subject over an ellipsized "考试" prefix in narrow lanes.
+            if (!chosen.second && display !== course) {
+                chosen = measureAttempt(course, widthPx, totalHeight, fontStep = 0.78f, extraLines = 3)
             }
             chosen.first
         }
@@ -1010,6 +997,7 @@ private fun WeekGrid(
     scrollTrigger: Int,
     availableWidth: Dp,
     style: WeekCardStyle,
+    cardColors: Map<String, Color>,
     scaleTypography: ScheduleScaleTypography,
     layoutCache: CourseBlockLayoutCache,
     normalAxis: TimeAxisPaints,
@@ -1157,13 +1145,15 @@ private fun WeekGrid(
                                 androidx.compose.runtime.key(course.id, course.weekday, course.first, course.title, course.routine) {
                                     val top = block.topMinute * scale
                                     val height = block.heightMinutes * scale
-                                    val cardColor = style.colors.getValue(course.title)
+                                    val cardColor = if (course.exam != null) Color(0xFFAC405B) else cardColors.getValue(course.title)
+                                    val laneWidth = dayWidth / block.laneCount
+                                    val split = block.laneCount > 1
 
                                     Box(
                                         modifier = Modifier
-                                            .padding(horizontal = style.margin)
-                                            .offset(y = top.dp)
-                                            .fillMaxWidth()
+                                            .offset(x = laneWidth * block.lane, y = top.dp)
+                                            .width(laneWidth)
+                                            .padding(horizontal = if (split) 0.5.dp else style.margin)
                                             .height(height.dp)
                                             .heroFlightSource(
                                                 key = heroKey,
@@ -1181,10 +1171,12 @@ private fun WeekGrid(
                                                 },
                                             )
                                             .semantics {
-                                                contentDescription = "${if (course.isExperiment) "实验课，" else ""}${course.title}，${course.place}，第${course.first}至${course.last}节"
+                                                contentDescription = course.exam?.let { exam ->
+                                                    "考试，${course.title}，${course.place}，${exam.start.toLocalTime()}至${exam.end.toLocalTime()}"
+                                                } ?: "${if (course.isExperiment) "实验课，" else ""}${course.title}，${course.place}，第${course.first}至${course.last}节"
                                             }
                                             .clickable { onCourse(course, heroKey) }
-                                            .padding(horizontal = style.cardHorizontalPadding, vertical = style.cardVerticalPadding)
+                                            .padding(horizontal = if (split) 0.5.dp else style.cardHorizontalPadding, vertical = style.cardVerticalPadding)
                                             .drawWithCache {
                                                 val width = size.width.toInt().coerceAtLeast(0)
                                                 val heightPx = size.height.toInt().coerceAtLeast(0)
@@ -1211,8 +1203,6 @@ private fun WeekGrid(
 @Immutable
 private class WeekCardStyle(
     appearance: JSONObject,
-    courseColors: Map<String, String>,
-    courses: List<Course>,
     defaults: TextStyle,
     scaleTypography: ScheduleScaleTypography,
 ) {
@@ -1263,18 +1253,27 @@ private class WeekCardStyle(
     }
     val radiusDp = appearance.optDouble("cardBorderRadius", 6.0).toFloat().coerceIn(0f, 100f)
     val shape: Shape = RoundedCornerShape(radiusDp.dp)
+}
 
-    private val customColors = courses.map { it.title }.distinct().mapNotNull { courseTitle ->
-        courseColors[courseTitle]?.let { raw -> parseHexColorOrNull(raw)?.let { courseTitle to it } }
-    }.toMap()
-    private val fallbackColors = courses.map { it.title }.distinct()
-        .filterNot(customColors::containsKey)
-        .sorted()
-        .mapIndexed { index, courseTitle -> courseTitle to StandardCoursePalette[index % StandardCoursePalette.size] }
-        .toMap()
-    val colors: Map<String, Color> = courses.associate { course ->
-        course.title to (customColors[course.title] ?: fallbackColors.getValue(course.title))
+private fun resolveWeekColors(courses: List<Course>, overrides: Map<String, String>): Map<String, Color> {
+    val result = mutableMapOf<String, Color>()
+    val regular = sortedSetOf<String>()
+    for (course in courses) {
+        if (course.exam != null) continue
+        if (!course.isCustom) regular.add(course.title)
+        overrides[course.title]?.let { parseHexColorOrNull(it) }?.let { result[course.title] = it }
     }
+    var index = 0
+    for (title in regular) {
+        if (title !in result) result[title] = StandardCoursePalette[index++ % StandardCoursePalette.size]
+    }
+    // Editing one custom bar should never recolor its neighbors.
+    for (course in courses) {
+        if (course.isCustom) result.getOrPut(course.title) {
+            StandardCoursePalette[Math.floorMod(course.title.hashCode(), StandardCoursePalette.size)]
+        }
+    }
+    return result
 }
 
 private fun courseTextStyle(

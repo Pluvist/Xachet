@@ -92,7 +92,8 @@ object AcademicProtocol {
             for (page in 1..100) {
                 val (records, total) = rows(request(query + (AcademicRequests.CURRENT_PAGE to page.toString())))
                 result.addAll(records)
-                if (records.isEmpty() || result.size >= total) return result
+                if (result.size >= total) return result
+                if (records.isEmpty()) throw AcademicFailure("incomplete", "教务记录未完整返回，请稍后重试")
             }
             error("记录数量过多，请缩小查询范围")
         }
@@ -194,7 +195,11 @@ object AcademicProtocol {
     }
 
     fun parseCachedScheduleTerm(body:String):Pair<String,String>? = runCatching {
-        val xsxx=JSONObject(body).optJSONObject("xsxx") ?: return null
+        cachedScheduleTerm(JSONObject(body))
+    }.getOrNull()
+
+    internal fun cachedScheduleTerm(root: JSONObject): Pair<String, String>? {
+        val xsxx=root.optJSONObject("xsxx") ?: return null
         val xnm=xsxx.optString("XNM").trim().takeIf { it.matches(Regex("""\d{4}""")) }
             ?: xsxx.optString("XNMC").trim().substringBefore('-').takeIf { it.matches(Regex("""\d{4}""")) }
             ?: return null
@@ -208,8 +213,8 @@ object AcademicProtocol {
                 else -> return null
             }
         }
-        xnm to xqm
-    }.getOrNull()
+        return xnm to xqm
+    }
 
     /**
      * Prevents ZhengFang JWXT's Jan 1st default form flip (`xqm="12"`) from overwriting the

@@ -7,12 +7,10 @@ object CalendarExport {
     fun exams(rows:List<org.json.JSONObject>,zone:ZoneId=ZoneId.systemDefault()):String=buildString {
         append("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Pluvist//Xachet//ZH\r\nCALSCALE:GREGORIAN\r\n")
         val formatter=DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC)
-        val pattern=Regex("(\\d{4}-\\d{2}-\\d{2})\\s*[（(]\\s*(\\d{1,2}:\\d{2})\\s*-\\s*(\\d{1,2}:\\d{2})\\s*[）)]")
         rows.forEach{row->
-            val raw=row.optString("kssj");val match=pattern.find(raw)?:error("解析考试时间失败：$raw")
-            val date=LocalDate.parse(match.groupValues[1]);val timeFormat=DateTimeFormatter.ofPattern("H:mm")
-            val start=date.atTime(LocalTime.parse(match.groupValues[2],timeFormat)).atZone(zone).toInstant()
-            val end=date.atTime(LocalTime.parse(match.groupValues[3],timeFormat)).atZone(zone).toInstant()
+            val raw=row.optString("kssj");val time=ExamPresentation.parse(raw)?:error("解析考试时间失败：$raw")
+            val start=time.start.atZone(zone).toInstant()
+            val end=time.end.atZone(zone).toInstant()
             require(end>start){"考试结束时间应晚于开始时间"}
             append("BEGIN:VEVENT\r\nUID:${java.util.UUID.randomUUID()}@sachet.next\r\nDTSTAMP:${formatter.format(Instant.now())}\r\n")
             append("DTSTART:${formatter.format(start)}\r\nDTEND:${formatter.format(end)}\r\nSUMMARY:${escape(row.optString("kcmc"))}考试\r\n")

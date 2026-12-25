@@ -8,11 +8,11 @@ Xachet 自 **0.19.78** 起使用 Kotlin / Jetpack Compose，采用 **Material 3 
 
 ## 下载与安装
 
-**当前正式版 0.19.84（`versionCode 60`）**，支持 Android 13（API 33）及以上。手机、平板和模拟器使用同一个安装包。[下载通用 APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.84/xachet-v0.19.84-universal.apk)
+**当前正式版 0.19.85（`versionCode 61`）**，支持 Android 13（API 33）及以上。手机、平板和模拟器使用同一个安装包。[下载通用 APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.85/xachet-v0.19.85-universal.apk)
 
 - 校验和（`SHA256SUMS.txt`）与签名证书指纹（`SIGNING-CERTIFICATE.txt`）附于 [最新 Release](https://github.com/Pluvist/Xachet/releases/latest)。
-- v0.19.79 至 v0.19.83 正式版可直接覆盖升级。更早版本（`com.pluvist.sachet.next`）、正式版（`com.pluvist.xachet`）与测试版（`.localtest`）分别保存数据。
-- Android 12 及更早系统可使用历史版本 [0.19.77](https://github.com/Pluvist/Xachet/releases/tag/v0.19.77)。本次改动见 [发布说明](docs/releases/0.19.84.md)。
+- v0.19.79 至 v0.19.84 正式版可直接覆盖升级。更早版本（`com.pluvist.sachet.next`）、正式版（`com.pluvist.xachet`）与测试版（`.localtest`）分别保存数据。
+- Android 12 及更早系统可使用历史版本 [0.19.77](https://github.com/Pluvist/Xachet/releases/tag/v0.19.77)。本次改动见 [发布说明](docs/releases/0.19.85.md)。
 
 ## 核心特性
 

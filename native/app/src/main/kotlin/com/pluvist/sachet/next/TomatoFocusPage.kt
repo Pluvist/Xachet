@@ -26,16 +26,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
@@ -62,7 +59,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -116,7 +112,7 @@ internal fun TomatoFocusPage(
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val bottomClearance = contentPadding.calculateBottomPadding() + 20.dp
+    val bottomClearance = contentPadding.calculateBottomPadding() + 8.dp
 
     var statsRange by rememberSaveable { mutableStateOf(FocusStatsRange.Week) }
     var showSettingsSheet by remember { mutableStateOf(false) }
@@ -211,41 +207,42 @@ internal fun TomatoFocusPage(
             val viewportHeight = maxHeight
             val viewportWidth = maxWidth
             val upperFoldHeight = (viewportHeight - bottomClearance - 4.dp).coerceAtLeast(0.dp)
-            val dialVerticalPadding = ((upperFoldHeight - 420.dp) / 4).coerceIn(8.dp, 32.dp)
+            val dialVerticalPadding = ((upperFoldHeight - 468.dp) / 5).coerceIn(6.dp, 20.dp)
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = bottomClearance),
             ) {
                 item(key = "timer") {
-                    // Keep the timer controls and classroom entry above the floating navigation bar.
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = upperFoldHeight),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        // Mode Switcher: Pomodoro Timer vs Long Count-Up Timer
+                    val sideBySide = viewportWidth >= 520.dp && upperFoldHeight < 400.dp
+                    val modeSwitch: @Composable () -> Unit = {
                         val modes = FocusTimerMode.entries
-                        Box(modifier = Modifier.padding(top = 6.dp)) {
+                        Box(modifier = Modifier.padding(top = if (sideBySide) 0.dp else 6.dp)) {
                             ExpressiveConnectedToggleRow(
                                 options = modes.map { it.label },
                                 selectedIndex = modes.indexOf(state.mode),
                                 onSelect = { idx -> onModeSelect(modes[idx]) },
                             )
                         }
+                    }
 
-                        // Enlarged M3 Expressive Circular Wavy Timer Dial with dead-center tall bold Roboto Flex digits
-                        val dialSize = minOf(
-                            viewportWidth - 48.dp,
-                            upperFoldHeight - 228.dp - dialVerticalPadding * 2,
-                        ).coerceIn(160.dp, 284.dp)
+                    val dial: @Composable () -> Unit = {
+                        val dialSize = if (sideBySide) {
+                            minOf(upperFoldHeight, viewportWidth * 0.4f).coerceIn(156.dp, 308.dp)
+                        } else {
+                            minOf(viewportWidth - 40.dp, upperFoldHeight - 228.dp - dialVerticalPadding * 2)
+                                .coerceIn(168.dp, 308.dp)
+                        }
+                        val hours = state.displaySeconds >= 3600L
+                        val digitSize = minOf(
+                            if (hours) 64f else 88f,
+                            dialSize.value * (if (hours) 0.22f else 0.36f) / density.fontScale.coerceAtLeast(1f),
+                        )
                         val strokePx = with(density) { 10.dp.toPx() }
                         val dialStroke = remember(strokePx) { Stroke(width = strokePx, cap = StrokeCap.Round) }
                         Box(
                             modifier = Modifier
-                                .padding(vertical = dialVerticalPadding)
+                                .padding(vertical = if (sideBySide) 0.dp else dialVerticalPadding)
                                 .size(dialSize),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -263,16 +260,8 @@ internal fun TomatoFocusPage(
                             RollingNumberText(
                                 text = FocusFormatters.clock(state.displaySeconds),
                                 style = XachetTypeTokens.TomatoTimerDigits.copy(
-                                    fontSize = when {
-                                        state.displaySeconds >= 3600L -> 64.sp
-                                        dialSize < 270.dp -> 76.sp
-                                        else -> 88.sp
-                                    },
-                                    lineHeight = when {
-                                        state.displaySeconds >= 3600L -> 68.sp
-                                        dialSize < 270.dp -> 80.sp
-                                        else -> 92.sp
-                                    },
+                                    fontSize = digitSize.sp,
+                                    lineHeight = (digitSize + 4f).sp,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 ),
                                 maxLines = 1,
@@ -300,12 +289,13 @@ internal fun TomatoFocusPage(
                                 )
                             }
                         }
+                    }
 
-                        // Timer controls and the classroom shortcut.
+                    val controls: @Composable () -> Unit = {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (sideBySide) 8.dp else 16.dp),
                         ) {
                             val playCorner by animateDpAsState(
                                 targetValue = if (state.isRunning) 20.dp else 36.dp,
@@ -389,7 +379,7 @@ internal fun TomatoFocusPage(
                                     containerColor = classroomBg,
                                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                 ),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = if (sideBySide) 10.dp else 20.dp),
                                 modifier = Modifier.fillMaxWidth().heroFlightSource(
                                     key = "tomato-classrooms",
                                     containerColor = classroomBg,
@@ -421,6 +411,33 @@ internal fun TomatoFocusPage(
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
+                        }
+                    }
+
+                    if (sideBySide) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Box(Modifier.weight(0.85f), contentAlignment = Alignment.Center) { dial() }
+                            Column(
+                                modifier = Modifier.weight(1.15f).heightIn(min = upperFoldHeight),
+                                verticalArrangement = Arrangement.SpaceEvenly,
+                            ) {
+                                modeSwitch()
+                                controls()
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = upperFoldHeight),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            modeSwitch()
+                            dial()
+                            controls()
                         }
                     }
                 }
@@ -726,17 +743,9 @@ private fun FocusSettingsSheet(
     var rounds by remember(current) { mutableIntStateOf(current.roundsPerCycle) }
     var goalMin by remember(current) { mutableIntStateOf(current.dailyGoalMinutes) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = MaterialTheme.shapes.extraLargeIncreased,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
+    ExpressiveFormSheet(sheetState = sheetState, onDismiss = onDismiss) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
+            modifier = Modifier.fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

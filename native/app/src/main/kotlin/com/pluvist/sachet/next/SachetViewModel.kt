@@ -46,7 +46,23 @@ class SachetViewModel(app:Application):AndroidViewModel(app) {
                 .onFailure{error->mutable.update{it.copy(message=error.message?:"本地账号读取失败，请重新登录")}}
         }
         firstContentFrame.await()
-        if(accountRevision==restoreRevision&&restored.getOrNull()?.let{it.cookie.isNotBlank()||it.password.isNotBlank()}==true)refresh()
+        launch(Dispatchers.IO) {
+            try {
+                repository.pruneDisposableFiles()
+            } catch (_: SecurityException) {
+                // Cache maintenance must not block account restoration.
+            }
+        }
+        val account = restored.getOrNull() ?: return@launch
+        if (accountRevision != restoreRevision || (account.cookie.isBlank() && account.password.isBlank())) return@launch
+        try {
+            repository.restoreScheduleExams()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A damaged local snapshot must not prevent a fresh network request.
+        }
+        if (accountRevision == restoreRevision) refresh()
     } }
     fun onFirstContentFrame(){firstContentFrame.complete(Unit)}
     suspend fun awaitFirstContentFrame(){firstContentFrame.await()}
@@ -90,23 +106,24 @@ class SachetViewModel(app:Application):AndroidViewModel(app) {
         try {
             val result=repository.refreshWithResult()
             val account=withContext(Dispatchers.IO){repository.accounts.read()}
-            val (notice,noticeIsError)=if (fromClick) {
+            val notice = result.syncWarning ?: if (fromClick) {
                 when (result.experimentResult) {
-                    ExperimentCourseImportResult.IMPORTED -> "已同步课表（含 ${result.experimentCourseCount} 节实验课）" to false
-                    ExperimentCourseImportResult.EMPTY -> "已同步理论课表，未查询到实验课表" to false
-                    ExperimentCourseImportResult.FAILED -> "已同步理论课表，但实验课表导入失败：${result.experimentError ?: "未知错误"}" to true
-                    ExperimentCourseImportResult.NOT_REQUESTED -> null to false
+                    ExperimentCourseImportResult.IMPORTED -> "已同步课表（含 ${result.experimentCourseCount} 节实验课）"
+                    ExperimentCourseImportResult.EMPTY -> "已同步课表，未查询到实验课"
+                    else -> "已同步课表"
                 }
-            } else {
-                null to false
+            } else null
+            mutable.update { it.copy(
+                courses = result.courses, account = account, hasSchedule = true,
+                settingsSnapshot = repository.settings().toString(),
+                scheduleNotice = notice, scheduleNoticeIsError = result.syncWarning != null,
+            ) }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            mutable.update {
+                val warning = if (it.hasSchedule) "课表刷新失败，已保留上次数据" else "课表刷新失败，暂无可用缓存"
+                it.copy(scheduleNotice = warning, scheduleNoticeIsError = true, message = error.message ?: warning)
             }
-            mutable.update{it.copy(courses=result.courses,account=account,hasSchedule=true,settingsSnapshot=repository.settings().toString(),scheduleNotice=notice,scheduleNoticeIsError=noticeIsError)}
-        } catch(error:Exception) {
-            if(error is CancellationException) throw error
-            if(fromClick) {
-                mutable.update{it.copy(scheduleNotice=error.message ?: "同步课表失败",scheduleNoticeIsError=true)}
-            }
-            throw error
         }finally{mutable.update{it.copy(loading=false,reloadRevision=it.reloadRevision+1,reloadFromClick=false)}}
     }
     suspend fun importFromAcademic(xnm:String,xqm:String,importExperiment:Boolean):ScheduleRefreshResult {
@@ -120,8 +137,8 @@ class SachetViewModel(app:Application):AndroidViewModel(app) {
                 hasSchedule=true,
                 settingsSnapshot=repository.settings().toString(),
                 reloadRevision=it.reloadRevision+1,
-                scheduleNotice=null,
-                scheduleNoticeIsError=false,
+                scheduleNotice=result.syncWarning,
+                scheduleNoticeIsError=result.syncWarning != null,
             )
         }
         return result
@@ -134,7 +151,7 @@ class SachetViewModel(app:Application):AndroidViewModel(app) {
     } }
     fun logout() {accountRevision++;launch {
         repository.logout()
-        mutable.update{it.copy(account=Account())}
+        mutable.update{it.copy(account=Account(), scheduleNotice=null, scheduleNoticeIsError=false)}
     } }
     fun cookieLogin(cookie:String,onDone:()->Unit) {accountRevision++;launch {
         mutable.update{it.copy(loading=true,message=null)}
@@ -143,6 +160,7 @@ class SachetViewModel(app:Application):AndroidViewModel(app) {
     } }
     fun importSchedule(body:String)=launch {
         val courses=repository.importSchedule(body)
+        repository.restoreScheduleExams()
         mutable.update{it.copy(courses=courses,hasSchedule=true,reloadRevision=it.reloadRevision+1)}
     }
     suspend fun saveSettings(values:Map<String,Any>) {
@@ -175,12 +193,14 @@ class SachetViewModel(app:Application):AndroidViewModel(app) {
     }
     fun deleteCustomCourse(courseId:String,onDone:()->Unit={})=launch {
         val courses=repository.deleteCustomCourse(courseId)
-        mutable.update{it.copy(courses=courses,hasSchedule=repository.hasSchedule(),reloadRevision=it.reloadRevision+1)}
+        val hasSchedule = courses.isNotEmpty() || withContext(Dispatchers.IO) { repository.hasSchedule() }
+        mutable.update{it.copy(courses=courses,hasSchedule=hasSchedule,reloadRevision=it.reloadRevision+1)}
         onDone()
     }
     fun setCardHeight(height:Float)=launch { saveAppearance(repository.appearance().put("cardHeight",height.toDouble())) }
     fun reloadLocal()=launch {
         val courses=repository.cached();val colors=repository.colors()
+        repository.restoreScheduleExams()
         repository.republish()
         mutable.update{it.copy(courses=courses,colors=colors,hasSchedule=repository.hasSchedule(),reloadRevision=it.reloadRevision+1)}
     }

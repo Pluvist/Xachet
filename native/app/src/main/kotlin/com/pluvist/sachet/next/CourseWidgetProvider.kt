@@ -14,9 +14,7 @@ import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
-import org.json.JSONObject
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Locale
 
 open class CourseWidgetProvider : AppWidgetProvider() {
@@ -73,37 +71,15 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                 return
             }
 
-            val data = try {
-                JSONObject(
-                    context.getSharedPreferences("course_widget", Context.MODE_PRIVATE)
-                        .getString("data", "{}") ?: "{}",
-                )
-            } catch (_: Exception) {
-                JSONObject()
-            }
-            val midnight = Calendar.getInstance().apply {
-                timeInMillis = now
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-            val tomorrow = (midnight.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 1) }.timeInMillis
-            val array = data.optJSONArray("lessons")
-            val all = (0 until (array?.length() ?: 0)).map { array!!.getJSONObject(it) }
+            val data = CourseLiveActivity.data(context)
             val ready = data.optBoolean("ready")
-            val today = if (ready) {
-                all.filter { it.getLong("start") >= midnight.timeInMillis && it.getLong("start") < tomorrow }
-            } else {
-                emptyList()
-            }
-            val current = today.firstOrNull { it.getLong("start") <= now && it.getLong("end") > now }
-            val next = today.sortedBy { it.getLong("start") }.firstOrNull {
-                it.getLong("start") > now && (current == null || it.getLong("start") >= current.getLong("end"))
-            }
+            val state = CourseTimeline.resolve(now, if (ready) CourseTimeline.lessons(data, now) else emptyList())
+            val tomorrow = state.tomorrow
+            val today = state.today
+            val current = state.current
+            val next = state.next
             val shown = current ?: next
-            val remaining = today.filter { it.getLong("start") > now && it.optString("group") != shown?.optString("group") }
-                .distinctBy { it.optString("group") }
+            val remaining = today.filter { it.start > now && it.group != shown?.group }.distinctBy { it.group }
 
             val tone = when {
                 current != null -> WidgetCourseTone.InClass
@@ -118,10 +94,10 @@ open class CourseWidgetProvider : AppWidgetProvider() {
             } catch (_: Exception) {
                 null
             }
-            val week = if (start == null || midnight.timeInMillis < start) {
+            val week = if (start == null || state.midnight < start) {
                 0
             } else {
-                ((midnight.timeInMillis - start) / (7 * 86400000L) + 1).toInt()
+                ((state.midnight - start) / (7 * 86400000L) + 1).toInt()
             }
             val weekday = SimpleDateFormat("EEEE", Locale.CHINA).format(now)
             val timeFormat = SimpleDateFormat("HH:mm", Locale.ROOT)
@@ -131,7 +107,7 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                 val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 110)
                 val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
                 if (wide) {
-                    manager.updateAppWidget(id, CourseWidgetWideRenderer.render(context, data, now, width, height))
+                    manager.updateAppWidget(id, CourseWidgetWideRenderer.render(context, data, now, width, height, state))
                     continue
                 }
 
@@ -173,7 +149,7 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                 view.setTextViewText(R.id.widget_week, if (week > 0) "第${week}周" else "未开学")
                 view.setTextViewText(
                     R.id.widget_title,
-                    shown?.optString("title")
+                    shown?.title
                         ?: when {
                             !ready -> "请先导入课表"
                             today.isEmpty() -> "今日无课安排"
@@ -185,10 +161,10 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                     if (shown == null) {
                         ""
                     } else {
-                        "${timeFormat.format(shown.getLong("start"))}–${timeFormat.format(shown.getLong("end"))}"
+                        "${timeFormat.format(shown.start)}–${timeFormat.format(shown.end)}"
                     },
                 )
-                view.setTextViewText(R.id.widget_place, shown?.optString("place") ?: "")
+                view.setTextViewText(R.id.widget_place, shown?.place ?: "")
                 view.setViewVisibility(R.id.widget_details, if (shown == null) View.GONE else View.VISIBLE)
                 view.setTextViewText(
                     R.id.widget_footer,
@@ -218,7 +194,7 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                     view.setTextViewText(
                         R.id.widget_footer,
                         when {
-                            current != null -> "余${(current.getLong("end") - now + 59999) / 60000}分钟" +
+                            current != null -> "余${(current.end - now + 59999) / 60000}分钟" +
                                 if (remaining.isEmpty()) "" else " · 另${remaining.size}门"
                             next != null -> if (remaining.isEmpty()) "今日最后一门" else "待上课 · 另${remaining.size}门"
                             !ready -> "点击导入课表"
@@ -230,7 +206,7 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                 view.setViewVisibility(R.id.widget_countdown, if (current != null && !compact) View.VISIBLE else View.GONE)
                 view.setTextViewText(
                     R.id.widget_countdown,
-                    if (current == null) "" else "余 ${(current.getLong("end") - now + 59999) / 60000} 分",
+                    if (current == null) "" else "余 ${(current.end - now + 59999) / 60000} 分",
                 )
 
                 view.setTextColor(R.id.widget_title, tokens.heroFg)
@@ -265,8 +241,11 @@ open class CourseWidgetProvider : AppWidgetProvider() {
             }
 
             // Refresh at actual lesson boundaries and midnight; no permanent service.
-            val boundary = all.flatMap { listOf(it.getLong("start"), it.getLong("end")) }
-                .filter { it > now }.minOrNull() ?: tomorrow
+            var boundary = tomorrow
+            for (lesson in today) {
+                if (lesson.start > now) boundary = minOf(boundary, lesson.start)
+                if (lesson.end > now) boundary = minOf(boundary, lesson.end)
+            }
             val trigger = minOf(
                 boundary,
                 tomorrow,

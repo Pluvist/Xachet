@@ -78,6 +78,21 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val examClockFormat = DateTimeFormatter.ofPattern("H:mm")
+
+private fun ExamTiming.dateLabel(): String =
+    "${start.year}年${start.monthValue}月${start.dayOfMonth}日"
+
+private fun ExamTiming.shortDateLabel(): String =
+    "${start.monthValue}月${start.dayOfMonth}日"
+
+private fun ExamTiming.timeLabel(): String =
+    "${start.format(examClockFormat)}–${end.format(examClockFormat)}"
+
+private fun ExamTiming.shortDateTimeLabel(): String =
+    "${shortDateLabel()} ${ExamPresentation.weekday(this)} ${timeLabel()}"
 
 /** Leaf-isolated 1s countdown text so parent cards and pages do not recompose on clock ticks. */
 @Composable
@@ -430,6 +445,7 @@ internal fun CourseLessonCenteredCard(
     isClosing: Boolean = false,
 ) {
     val weekdays = remember { listOf("一", "二", "三", "四", "五", "六", "日") }
+    val exam = course.exam
     val interval = remember(course) { course.interval() }
     var selectedRoutine by remember(course) { mutableStateOf(course.routine) }
     var showEditCustomSheet by remember { mutableStateOf(false) }
@@ -471,7 +487,11 @@ internal fun CourseLessonCenteredCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "星期${weekdays.getOrElse(course.weekday - 1) { "?" }} · 第${course.first}–${course.last}节",
+                        text = if (exam != null) {
+                            "考试 · ${exam.dateLabel()} ${ExamPresentation.weekday(exam)}"
+                        } else {
+                            "星期${weekdays.getOrElse(course.weekday - 1) { "?" }} · 第${course.first}–${course.last}节"
+                        },
                         style = XachetTypeTokens.PillStatus,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -518,30 +538,32 @@ internal fun CourseLessonCenteredCard(
                             ),
                         )
                     }
-                    AssistChip(
-                        onClick = {},
-                        label = {
-                            Text(
-                                text = if (course.staggered) "错峰作息" else "普通作息",
-                                style = XachetTypeTokens.PillStatus,
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        },
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = if (course.staggered) {
-                                MaterialTheme.colorScheme.tertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer
+                    if (exam == null) {
+                        AssistChip(
+                            onClick = {},
+                            label = {
+                                Text(
+                                    text = if (course.staggered) "错峰作息" else "普通作息",
+                                    style = XachetTypeTokens.PillStatus,
+                                )
                             },
-                            labelColor = if (course.staggered) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSecondaryContainer
+                            leadingIcon = {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             },
-                        ),
-                    )
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = if (course.staggered) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                },
+                                labelColor = if (course.staggered) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                },
+                            ),
+                        )
+                    }
                     AssistChip(
                         onClick = {},
                         label = {
@@ -568,10 +590,13 @@ internal fun CourseLessonCenteredCard(
                             add(Triple("实验分组", course.experimentGroupName, Icons.Rounded.Groups))
                         }
                         add(Triple("地点", course.place.ifBlank { "未填写" }, Icons.Rounded.LocationOn))
-                        add(Triple(if (course.isExperiment) "指导教师" else "教师", course.teacher.ifBlank { "未填写" }, Icons.Rounded.Person))
+                        if (exam == null || course.teacher.isNotBlank()) {
+                            add(Triple(if (course.isExperiment) "指导教师" else "教师", course.teacher.ifBlank { "未填写" }, Icons.Rounded.Person))
+                        }
                     }
                 }
-                val rowCount = infoRows.size + 1
+                val showWeeks = exam == null
+                val rowCount = infoRows.size + if (showWeeks) 1 else 0
                 ExpressiveSegmentedGroup {
                     infoRows.forEachIndexed { idx, (label, value, icon) ->
                         ExpressiveSegmentedInfoRow(
@@ -582,46 +607,50 @@ internal fun CourseLessonCenteredCard(
                             leading = { Icon(icon, contentDescription = null) },
                         )
                     }
-                    SegmentedListItem(
-                        shapes = ListItemDefaults.segmentedShapes(index = infoRows.size, count = rowCount),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = expressiveSegmentedColors(),
-                        leadingContent = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null) },
-                        supportingContent = {
-                            Text(
-                                text = weeksText,
-                                style = MaterialTheme.typography.bodyMedium.tabular(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                    if (showWeeks) {
+                        SegmentedListItem(
+                            shapes = ListItemDefaults.segmentedShapes(index = infoRows.size, count = rowCount),
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = expressiveSegmentedColors(),
+                            leadingContent = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null) },
+                            supportingContent = {
+                                Text(
+                                    text = weeksText,
+                                    style = MaterialTheme.typography.bodyMedium.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            content = {
+                                Text("授课周次", style = MaterialTheme.typography.titleSmall)
+                            },
+                        )
+                    }
+                }
+
+                if (exam == null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    ExpressiveSectionHeader(
+                        title = "作息安排",
+                        subtitle = when (selectedRoutine) {
+                            "normal" -> "当前手动固定为普通作息"
+                            "staggered" -> "当前手动固定为错峰作息"
+                            else -> "按教学楼自动识别（逸夫楼、信息科技大楼启用错峰）"
                         },
-                        content = {
-                            Text("授课周次", style = MaterialTheme.typography.titleSmall)
+                    )
+                    val options = remember { listOf("auto" to "自动识别", "normal" to "普通", "staggered" to "错峰") }
+                    val selectedIndex = options.indexOfFirst { it.first == selectedRoutine }.coerceAtLeast(0)
+                    ExpressiveConnectedToggleRow(
+                        options = options.map { it.second },
+                        selectedIndex = selectedIndex,
+                        onSelect = { idx ->
+                            val next = options[idx].first
+                            if (next != selectedRoutine) {
+                                selectedRoutine = next
+                                onRoutineChange(next)
+                            }
                         },
                     )
                 }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                ExpressiveSectionHeader(
-                    title = "作息安排",
-                    subtitle = when (selectedRoutine) {
-                        "normal" -> "当前手动固定为普通作息"
-                        "staggered" -> "当前手动固定为错峰作息"
-                        else -> "按教学楼自动识别（逸夫楼、信息科技大楼启用错峰）"
-                    },
-                )
-                val options = remember { listOf("auto" to "自动识别", "normal" to "普通", "staggered" to "错峰") }
-                val selectedIndex = options.indexOfFirst { it.first == selectedRoutine }.coerceAtLeast(0)
-                ExpressiveConnectedToggleRow(
-                    options = options.map { it.second },
-                    selectedIndex = selectedIndex,
-                    onSelect = { idx ->
-                        val next = options[idx].first
-                        if (next != selectedRoutine) {
-                            selectedRoutine = next
-                            onRoutineChange(next)
-                        }
-                    },
-                )
 
                 if (course.isCustom && (onUpdateCustomCourse != null || onDeleteCustomCourse != null)) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -723,17 +752,28 @@ private fun CourseDayPage(
                                 } else {
                                     ""
                                 }
+                                val exam = dated.course.exam
+                                val scheduleLabel = if (exam != null) {
+                                    exam.shortDateTimeLabel()
+                                } else {
+                                    "${dated.startTime()}–${dated.endTime()}"
+                                }
                                 Text(
-                                    text = "$expLabel${dated.startTime()}–${dated.endTime()} · ${dated.course.place.ifBlank { "地点待定" }}",
+                                    text = "$expLabel$scheduleLabel · ${dated.course.place.ifBlank { "地点待定" }}",
                                     style = MaterialTheme.typography.bodySmall.tabular(),
                                 )
                             },
                             trailingContent = {
+                                val exam = dated.course.exam
                                 Text(
-                                    text = "第${dated.course.first}–${dated.course.last}节",
-                                    style = MaterialTheme.typography.labelMedium.tabular(),
+                                    text = if (exam != null) "考试" else "第${dated.course.first}–${dated.course.last}节",
+                                    style = if (exam != null) {
+                                        XachetTypeTokens.PillStatus
+                                    } else {
+                                        MaterialTheme.typography.labelMedium.tabular()
+                                    },
                                     color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = if (exam != null) FontWeight.Normal else FontWeight.Medium,
                                 )
                             },
                             content = {

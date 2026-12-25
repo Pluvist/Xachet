@@ -781,28 +781,28 @@ class ExpressiveThemeTest {
         assertEquals(0, morningY)
         assertTrue(afternoonY > morningY)
         assertTrue(nextEveningY > afternoonY)
-        assertTrue(WeekTitleBouncePeak > 1.15f)
-        assertTrue(WeekTitleBounceSpring.dampingRatio < 0.7f)
+    }
 
-        assertEquals(320, WEEK_TITLE_BOUNCE_TOTAL_DURATION_MS)
-        val units = splitWeekTitleBounceUnits("第 1 周")
-        assertEquals(listOf("第", "1", "周"), units)
-        assertEquals(1f, computeCharBounceScale(0f, 0, units.size), 0.0001f)
-        assertEquals(1f, computeCharBounceScale(1f, 2, units.size), 0.0001f)
-        // Before 1/2 mark of char 0 (progress = 0.20 < 0.25): char 0 is jumping while char 1 waits
-        val beforeHalfFirst = computeCharBounceScale(0.20f, 0, units.size)
-        val beforeHalfSecond = computeCharBounceScale(0.20f, 1, units.size)
-        assertTrue("Expected first char ($beforeHalfFirst) > 1 at progress 0.20", beforeHalfFirst > 1f)
-        assertEquals(1f, beforeHalfSecond, 0.0001f)
-        // Just past 1/2 mark of char 0 (progress = 0.30): both char 0 and char 1 are actively jumping together
-        val overlapFirst = computeCharBounceScale(0.30f, 0, units.size)
-        val overlapSecond = computeCharBounceScale(0.30f, 1, units.size)
-        assertTrue("Expected char 0 ($overlapFirst) and char 1 ($overlapSecond) to overlap > 1 at progress 0.30", overlapFirst > 1f && overlapSecond > 1f)
-        // Late progress (0.60): char 0 has finished while char 1 & char 2 overlap around char 1's second half
-        val lateFirst = computeCharBounceScale(0.60f, 0, units.size)
-        val lateThird = computeCharBounceScale(0.60f, 2, units.size)
-        assertEquals(1f, lateFirst, 0.0001f)
-        assertTrue("Expected last char ($lateThird) > 1 at progress 0.60", lateThird > 1f)
+    @Test
+    fun weekTitleWaveOverlapsAndSettlesSmoothlyForSingleAndDoubleWeeks() {
+        for (count in listOf(3, 4, 7)) {
+            val duration = weekTitleDuration(count)
+            var previousPeak = -1
+            for (index in 0 until count) {
+                val frames = (0..duration).map { ms ->
+                    computeCharBounceScale(ms.toFloat() / duration, index, count)
+                }
+                assertEquals(1f, frames.first(), 0f)
+                assertEquals(1f, frames.last(), 0f)
+                val peak = frames.indices.maxBy { frames[it] }
+                assertTrue(peak > previousPeak)
+                if (previousPeak >= 0) assertTrue(frames[previousPeak] > 1f)
+                assertEquals(WeekTitleBouncePeak, frames[peak], 0.001f)
+                assertTrue(frames.min() > 0.98f)
+                assertTrue(frames.zipWithNext().all { (a, b) -> kotlin.math.abs(a - b) < 0.002f })
+                previousPeak = peak
+            }
+        }
     }
 
     @Test

@@ -29,8 +29,75 @@ internal fun axisMinute(time:LocalTime):Float {
     return coordinate
 }
 
-@Immutable internal data class WeekCourseBlock(val course:Course,val topMinute:Float,val heightMinutes:Float)
+private const val ExamMinimumHeightMinutes=24f
+private val ExamAxisBottomMinute=axisMinute(LessonTimes.end(11,false))+24f
+private const val OverlapEpsilon=0.001f
+
+@Immutable internal data class WeekCourseBlock(
+    val course:Course,
+    val topMinute:Float,
+    val heightMinutes:Float,
+    val lane:Int=0,
+    val laneCount:Int=1,
+)
 @Immutable internal data class WeekCoursePage(val days:List<List<WeekCourseBlock>>)
+
+private fun prepareBlock(course:Course):WeekCourseBlock {
+    val (start,end)=course.interval()
+    val rawTop=axisMinute(start)
+    val rawBottom=axisMinute(end)
+    if(course.exam==null)return WeekCourseBlock(course,rawTop,rawBottom-rawTop)
+    val top=rawTop.coerceIn(0f,ExamAxisBottomMinute-ExamMinimumHeightMinutes)
+    val height=(rawBottom.coerceAtMost(ExamAxisBottomMinute)-top).coerceAtLeast(ExamMinimumHeightMinutes)
+    return WeekCourseBlock(course,top,height)
+}
+
+private fun WeekCourseBlock.bottomMinute()=topMinute+heightMinutes
+
+/**
+ * Split only overlapping connected groups that contain an exam. Other groups,
+ * including every event on a day without exams, stay full width in input order.
+ */
+private fun layoutExamGroups(blocks:List<WeekCourseBlock>):List<WeekCourseBlock> {
+    if(blocks.size<2||blocks.none{it.course.exam!=null})return blocks
+    val ordered=blocks.indices.sortedWith(compareBy<Int>{blocks[it].topMinute}.thenBy{it})
+    var laidOut:MutableList<WeekCourseBlock>?=null
+    var groupStart=0
+    while(groupStart<ordered.size) {
+        var groupEnd=groupStart+1
+        var groupBottom=blocks[ordered[groupStart]].bottomMinute()
+        while(groupEnd<ordered.size&&blocks[ordered[groupEnd]].topMinute<groupBottom-OverlapEpsilon) {
+            val bottom=blocks[ordered[groupEnd]].bottomMinute()
+            if(bottom>groupBottom)groupBottom=bottom
+            groupEnd++
+        }
+        val containsExam=(groupStart until groupEnd).any{blocks[ordered[it]].course.exam!=null}
+        if(groupEnd-groupStart>=2&&containsExam) {
+            val target=laidOut?:blocks.toMutableList().also{laidOut=it}
+            val laneEnds=ArrayList<Float>()
+            val lanes=IntArray(groupEnd-groupStart)
+            for(position in groupStart until groupEnd) {
+                val block=blocks[ordered[position]]
+                val bottom=block.bottomMinute()
+                var lane=laneEnds.indexOfFirst{block.topMinute>=it-OverlapEpsilon}
+                if(lane<0) {
+                    lane=laneEnds.size
+                    laneEnds.add(bottom)
+                } else {
+                    laneEnds[lane]=bottom
+                }
+                lanes[position-groupStart]=lane
+            }
+            val laneCount=laneEnds.size
+            for(position in groupStart until groupEnd) {
+                val index=ordered[position]
+                target[index]=blocks[index].copy(lane=lanes[position-groupStart],laneCount=laneCount)
+            }
+        }
+        groupStart=groupEnd
+    }
+    return laidOut?:blocks
+}
 
 /** Build once per schedule revision, rather than filtering/parsing during a pager drag. */
 internal class WeekCourseIndex(courses:List<Course>) {
@@ -39,9 +106,7 @@ internal class WeekCourseIndex(courses:List<Course>) {
         // Visit each scheduled occurrence once, retaining the input order and
         // sharing the same prepared block between all of its teaching weeks.
         courses.forEach { course ->
-            val (start,end)=course.interval()
-            val top=axisMinute(start)
-            val block=WeekCourseBlock(course,top,axisMinute(end)-top)
+            val block=prepareBlock(course)
             if(course.weekday in 1..7)course.weeks.forEach { week ->
                 if(week in 1..60) {
                     val days=buckets[week-1]
@@ -51,7 +116,9 @@ internal class WeekCourseIndex(courses:List<Course>) {
                 }
             }
         }
-        List(60){week->WeekCoursePage(List(7){day->buckets[week][day]?.toList()?:emptyList()})}
+        List(60){week->WeekCoursePage(List(7){day->
+            buckets[week][day]?.let(::layoutExamGroups) ?: emptyList()
+        })}
     }
     operator fun get(week:Int)=pages[week-1]
 }

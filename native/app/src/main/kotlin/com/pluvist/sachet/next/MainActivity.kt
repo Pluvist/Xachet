@@ -21,6 +21,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
@@ -140,6 +142,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -293,6 +296,10 @@ private val DetailStackSaver: Saver<List<DetailRoute>, ArrayList<String>> = Save
                         put("last", route.course.last)
                         put("weeks", JSONArray(route.course.weeks.sorted()))
                         put("routine", route.course.routine)
+                        route.course.exam?.let {
+                            put("examStart", it.start.toString())
+                            put("examEnd", it.end.toString())
+                        }
                         put("isExperiment", route.course.isExperiment)
                         put("experimentName", route.course.experimentName)
                         put("experimentGroupName", route.course.experimentGroupName)
@@ -340,6 +347,10 @@ private val DetailStackSaver: Saver<List<DetailRoute>, ArrayList<String>> = Save
                             last = obj.getInt("last"),
                             weeks = weeks,
                             routine = obj.optString("routine", "auto"),
+                            exam = if (obj.has("examStart")) ExamTiming(
+                                java.time.LocalDateTime.parse(obj.getString("examStart")),
+                                java.time.LocalDateTime.parse(obj.getString("examEnd")),
+                            ) else null,
                             isExperiment = obj.optBoolean("isExperiment", false),
                             experimentName = obj.optString("experimentName", ""),
                             experimentGroupName = obj.optString("experimentGroupName", ""),
@@ -354,6 +365,11 @@ private val DetailStackSaver: Saver<List<DetailRoute>, ArrayList<String>> = Save
 )
 
 class MainActivity : ComponentActivity() {
+    override fun onStop() {
+        super.onStop()
+        CourseWidgetGlow.trimImages()
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (BuildConfig.BUILD_TYPE == "benchmark" && event.actionMasked == MotionEvent.ACTION_DOWN) {
             val started = System.nanoTime()
@@ -512,6 +528,14 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
     val tabStates = rememberSaveableStateHolder()
 
     val hero = remember { HeroTransitionController() }
+    LaunchedEffect(data.scheduleNotice, data.scheduleNoticeIsError) {
+        val warning = data.scheduleNotice ?: return@LaunchedEffect
+        // The timetable keeps a dismissible banner. Surface background refresh failures
+        // here too when no timetable or import dialog is visible.
+        if (data.scheduleNoticeIsError && selected != "schedule" && hero.foregroundSession == null) {
+            android.widget.Toast.makeText(context, warning, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     val windowWidth = LocalWindowInfo.current.containerSize.width
     val scheduleDraft = remember(landscape, windowWidth) { ScheduleDraftState() }
     var showTomatoFabMenu by remember { mutableStateOf(false) }
@@ -666,7 +690,7 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
                             modifier = Modifier.fillMaxHeight(),
                             containerColor = MaterialTheme.colorScheme.surface,
                             windowInsets = railInsets,
-                            header = if (landscape) {
+                            header = if (landscape && LocalConfiguration.current.screenHeightDp >= 380) {
                                 {
                                     Text(
                                         text = "Xachet",
@@ -699,7 +723,7 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
                         }
                         val railContentBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            PrimaryTabTransition(selected, tabStates) { destination ->
+                            PrimaryTabTransition(selected, tabStates, landscape = landscape) { destination ->
                                 PrimaryTabScreen(
                                     destination = destination,
                                     isActive = selected == destination,
@@ -948,6 +972,7 @@ internal fun SachetApp(vm: SachetViewModel, data: AppData) {
                 )
             }
 
+            CourseDissolveOverlay(hero.dissolve)
             HeroOverlayHost(
                 hero = hero,
                 data = data,
@@ -1135,8 +1160,17 @@ private fun HeroOverlayHost(
                                         onRoutineChange = { routine -> vm.setRoutine(liveCourse, routine) },
                                         onUpdateCustomCourse = { updated -> vm.saveCustomCourse(updated) },
                                         onDeleteCustomCourse = {
-                                            vm.deleteCustomCourse(liveCourse.id)
-                                            if (!session.isClosing) onCloseRoot()
+                                            if (!session.isClosing) {
+                                                val origin = hero.courseOrigin(liveCourse.id, session.sourceKey)
+                                                onCloseRoot()
+                                                val closing = session.job
+                                                vm.deleteCustomCourse(liveCourse.id) {
+                                                    if (origin != null) scope.launch {
+                                                        closing?.join()
+                                                        hero.dissolve.emit(origin)
+                                                    }
+                                                }
+                                            }
                                         },
                                         onBack = { if (!session.isClosing) onCloseRoot() },
                                         modifier = contentModifier,
@@ -1214,6 +1248,12 @@ private fun HeroOverlayHost(
 }
 
 @Composable
+private fun rememberTimetable(courses: List<Course>, vm: SachetViewModel): List<Course> {
+    val exams by vm.repository.scheduleExams.collectAsStateWithLifecycle()
+    return remember(courses, exams) { if (exams.isEmpty()) courses else courses + exams }
+}
+
+@Composable
 private fun PrimaryTabScreen(
     destination: String,
     isActive: Boolean,
@@ -1238,7 +1278,7 @@ private fun PrimaryTabScreen(
         )
 
         "schedule" -> SchedulePage(
-            courses = data.courses,
+            courses = rememberTimetable(data.courses, vm),
             semester = semester,
             status = status,
             appearanceSnapshot = data.appearanceSnapshot,
@@ -1303,6 +1343,7 @@ private fun DetailRouteHost(
     onBack: () -> Unit,
     onPush: (DetailRoute) -> Unit,
 ) {
+    val hero = LocalHeroTransitionController.current
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.surface,
@@ -1313,11 +1354,16 @@ private fun DetailRouteHost(
             is DetailRoute.CourseLesson -> CourseDetailPageHost(
                 rootMode = route,
                 status = status,
-                allCourses = data.courses,
+                allCourses = rememberTimetable(data.courses, vm),
                 semester = semester,
                 onRoutineChange = { course, routine -> vm.setRoutine(course, routine) },
                 onUpdateCustomCourse = { updated -> vm.saveCustomCourse(updated) },
-                onDeleteCustomCourse = { courseId -> vm.deleteCustomCourse(courseId) },
+                onDeleteCustomCourse = { courseId ->
+                    val origin = hero?.courseOrigin(courseId)
+                    vm.deleteCustomCourse(courseId) {
+                        if (origin != null) hero.dissolve.emit(origin)
+                    }
+                },
                 onBack = onBack,
             )
 
@@ -1558,12 +1604,48 @@ private fun TomatoFabMenuItemPill(
 
 private val PrimaryTabOrder = mapOf("home" to 0, "schedule" to 1, "tomato" to 2, "profile" to 3)
 
+private fun Modifier.tabInput(active: Boolean): Modifier = if (active) this else this
+    .focusProperties { canFocus = false }
+    .pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+            }
+        }
+    }
+    .clearAndSetSemantics {}
+
 @Composable
 private fun PrimaryTabTransition(
     selected: String,
     stateHolder: SaveableStateHolder,
+    landscape: Boolean = false,
     content: @Composable (String) -> Unit,
 ) {
+    if (landscape) {
+        // A single content slot prevents the outgoing page from showing through
+        // transparent screens or drawing across the navigation rail on interruption.
+        var displayed by remember { mutableStateOf(selected) }
+        val opacity = remember { Animatable(if (selected == "tomato") 0f else 1f) }
+        LaunchedEffect(selected) {
+            if (displayed != selected) {
+                opacity.animateTo(0f, tween(85))
+                displayed = selected
+            }
+            opacity.animateTo(1f, tween(170))
+        }
+        Box(Modifier.fillMaxSize().clipToBounds()) {
+            Box(Modifier.fillMaxSize().tabInput(displayed == selected).graphicsLayer {
+                alpha = opacity.value
+                scaleX = 0.985f + 0.015f * opacity.value
+                scaleY = scaleX
+            }) {
+                stateHolder.SaveableStateProvider(displayed) { content(displayed) }
+            }
+        }
+        return
+    }
+
     // Restoring the focus tab after process death still needs a visible entrance.
     val tabState = remember { MutableTransitionState<String?>(selected.takeUnless { it == "tomato" }) }
     tabState.targetState = selected
@@ -1588,18 +1670,7 @@ private fun PrimaryTabTransition(
         if (destination == null) return@AnimatedContent
         val active = destination == selected
         Box(
-            modifier = Modifier.fillMaxSize().then(
-                if (active) Modifier else Modifier
-                    .focusProperties { canFocus = false }
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-                            }
-                        }
-                    }
-                    .clearAndSetSemantics {},
-            ),
+            modifier = Modifier.fillMaxSize().tabInput(active),
         ) {
             stateHolder.SaveableStateProvider(destination) {
                 content(destination)

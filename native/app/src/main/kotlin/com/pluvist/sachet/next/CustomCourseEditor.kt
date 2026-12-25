@@ -5,7 +5,6 @@
 
 package com.pluvist.sachet.next
 
-import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -14,21 +13,16 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.systemGestureExclusion
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.UnfoldMore
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,8 +33,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.SheetValue
@@ -62,7 +54,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,14 +87,6 @@ internal fun CustomCourseEditorSheet(
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
         confirmValueChange = { it != SheetValue.Hidden || !saving || closing },
     )
-    val motion = MaterialTheme.motionScheme
-    val adding = initialCourse == null
-    val sheetMotion = remember(motion, adding) {
-        if (!adding) motion else object : MotionScheme by motion {
-            override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = motion.fastSpatialSpec()
-            override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = motion.defaultEffectsSpec()
-        }
-    }
     val close: (() -> Unit) -> Unit = { afterClose ->
         closing = true
         focus.clearFocus(force = true)
@@ -114,41 +97,30 @@ internal fun CustomCourseEditorSheet(
         }
     }
 
-    MaterialTheme(motionScheme = sheetMotion) {
-        ModalBottomSheet(
-            onDismissRequest = { if (!saving && !closing) onDismiss() },
-            sheetState = sheetState,
-            sheetGesturesEnabled = !saving && !closing,
-            dragHandle = { BottomSheetDefaults.DragHandle() },
-            shape = MaterialTheme.shapes.extraLargeIncreased,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
-            MaterialTheme(motionScheme = motion) {
-                CustomCourseForm(
-                    courses = courses,
-                    initialWeek = initialWeek,
-                    initialCourse = initialCourse,
-                    modifier = Modifier
-                        .heightIn(max = LocalWindowInfo.current.containerDpSize.height * 0.93f)
-                        .navigationBarsPadding()
-                        .verticalScroll(rememberScrollState()),
-                    busy = saving || closing,
-                    saveError = saveError,
-                    onDelete = onDelete?.let { delete -> { close { onDismiss(); delete() } } },
-                    onConfirm = { course ->
-                        saving = true
-                        saveError = null
-                        onConfirm(course) { error ->
-                            if (error == null) close(onDismiss)
-                            else {
-                                saving = false
-                                saveError = error
-                            }
-                        }
-                    },
-                )
-            }
-        }
+    ExpressiveFormSheet(
+        sheetState = sheetState,
+        onDismiss = { if (!saving && !closing) onDismiss() },
+        gesturesEnabled = !saving && !closing,
+    ) {
+        CustomCourseForm(
+            courses = courses,
+            initialWeek = initialWeek,
+            initialCourse = initialCourse,
+            busy = saving || closing,
+            saveError = saveError,
+            onDelete = onDelete?.let { delete -> { close { onDismiss(); delete() } } },
+            onConfirm = { course ->
+                saving = true
+                saveError = null
+                onConfirm(course) { error ->
+                    if (error == null) close(onDismiss)
+                    else {
+                        saving = false
+                        saveError = error
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -432,12 +404,12 @@ internal fun CustomCourseForm(
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 ) {
                                     RollingNumberText(
-                                        text = sectionSummary,
-                                        style = MaterialTheme.typography.labelMediumEmphasized.tabular(),
+                                        text = "${sections}节 · $timePreview · $routineLabel",
+                                        style = MaterialTheme.typography.labelSmallEmphasized.tabular(),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         animateSize = false,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     )
                                 }
                             }

@@ -4,13 +4,13 @@ A native Android academic & focus companion for Xiangtan University, forked from
 
 Xachet uses **Kotlin / Jetpack Compose** and **Material 3 Expressive** for staggered campus timetables, custom courses, academic queries, focus timers, Live Activities, and home-screen widgets.
 
-[中文](README.md) · [Build instructions](README_DEV.md) · [Changelog](CHANGELOG.md) · [Release notes](docs/releases/0.19.84.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[中文](README.md) · [Build instructions](README_DEV.md) · [Changelog](CHANGELOG.md) · [Release notes](docs/releases/0.19.85.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Download
 
-**Xachet 0.19.84 (`versionCode 60`)** supports Android 13 (API 33) and later. Phones, tablets, and emulators use the same installer. [Download the universal APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.84/xachet-v0.19.84-universal.apk)
+**Xachet 0.19.85 (`versionCode 61`)** supports Android 13 (API 33) and later. Phones, tablets, and emulators use the same installer. [Download the universal APK](https://github.com/Pluvist/Xachet/releases/download/v0.19.85/xachet-v0.19.85-universal.apk)
 
-The official APK updates versions 0.19.79 through 0.19.83 in place. The latest release includes the SHA-256 checksum and signing certificate fingerprint. [Release assets](https://github.com/Pluvist/Xachet/releases/latest)
+The official APK updates versions 0.19.79 through 0.19.84 in place. The latest release includes the SHA-256 checksum and signing certificate fingerprint. [Release assets](https://github.com/Pluvist/Xachet/releases/latest)
 
 For Android 12 or earlier, use [0.19.77](https://github.com/Pluvist/Xachet/releases/tag/v0.19.77).
 

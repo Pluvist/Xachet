@@ -12,16 +12,16 @@ data class ExamTiming(val start: LocalDateTime, val end: LocalDateTime)
 
 data class ExamCountdown(val prefix: String, val value: String, val suffix: String)
 
-/** Display-only exam timing. Invalid or unscheduled times never produce a countdown. */
+/** Shared by exam cards, calendar export and the timetable. */
 object ExamPresentation {
     private val pattern = Regex(
-        """(\d{4}-\d{1,2}-\d{1,2})\s*[（(]?\s*(\d{1,2}:\d{2})\s*[-–—－]\s*(\d{1,2}:\d{2})\s*[）)]?""",
+        """(?<!\d)(\d{4}-\d{1,2}-\d{1,2})\s*[(（【\[]?\s*(\d{1,2}:\d{2})\s*[-–—−－‐‑‒―~～至]\s*(\d{1,2}:\d{2})(?!\d)""",
     )
     private val dateFormat = DateTimeFormatter.ofPattern("uuuu-M-d").withResolverStyle(ResolverStyle.STRICT)
     private val timeFormat = DateTimeFormatter.ofPattern("H:mm").withResolverStyle(ResolverStyle.STRICT)
 
     fun parse(raw: String): ExamTiming? = runCatching {
-        val match = pattern.find(raw) ?: return null
+        val match = pattern.find(raw.replace('：', ':').replace('\u3000', ' ')) ?: return null
         val date = LocalDate.parse(match.groupValues[1], dateFormat)
         val start = date.atTime(LocalTime.parse(match.groupValues[2], timeFormat))
         val end = date.atTime(LocalTime.parse(match.groupValues[3], timeFormat))

@@ -148,7 +148,7 @@ object CourseLiveActivity {
         if (!data.optBoolean("liveActivityEnabled") || !data.optBoolean("ready") || !notificationsAllowed(context)) {
             stopCountdown(context); runCatching { manager.cancel(ID) }; runCatching { alarm?.cancel(alarmIntent(context)) }; return
         }
-        val lessons = CourseTimeline.lessons(data)
+        val lessons = CourseTimeline.lessons(data, now)
         val state = CourseTimeline.resolve(now, lessons)
         val dismissed = prefs(context).getString("liveDismissedDay", "") == dayKey(now)
         if (dismissed || state.phase == LiveCoursePhase.NONE) {
@@ -201,7 +201,7 @@ object CourseLiveActivity {
         val data = data(context)
         if (!data.optBoolean("liveActivityEnabled") || !data.optBoolean("ready") || !notificationsAllowed(context) ||
             prefs(context).getString("liveDismissedDay", "") == dayKey(now)) return null
-        val state = CourseTimeline.resolve(now, CourseTimeline.lessons(data))
+        val state = CourseTimeline.resolve(now, CourseTimeline.lessons(data, now))
         return when {
             state.phase == LiveCoursePhase.IN_CLASS -> state
             state.phase == LiveCoursePhase.WAITING && CourseTimeline.promote(state, now) -> state
@@ -214,7 +214,7 @@ object CourseLiveActivity {
         val data = data(context)
         if (!data.optBoolean("liveActivityEnabled") || !data.optBoolean("ready") || !notificationsAllowed(context) ||
             prefs(context).getString("liveDismissedDay", "") == dayKey(now) ||
-            CourseTimeline.resolve(now, CourseTimeline.lessons(data)).phase == LiveCoursePhase.NONE) {
+            CourseTimeline.resolve(now, CourseTimeline.lessons(data, now)).phase == LiveCoursePhase.NONE) {
             runCatching { manager(context)?.cancel(ID) }
         }
     }

@@ -54,9 +54,11 @@ internal data class WidgetThemeTokens(
  * (`2x2` and `4x2`), staying synchronized with the active app theme seed and light/dark mode.
  */
 internal object CourseWidgetGlow {
-    private val images = object : LruCache<String, Bitmap>(4 * 1024 * 1024) {
+    private val images = object : LruCache<String, Bitmap>(2 * 384 * 512 * 4) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
+
+    internal fun trimImages() = images.evictAll()
 
     internal fun resolveDarkMode(context: Context, data: JSONObject): Boolean {
         val mode = data.optInt("themeMode", 0)

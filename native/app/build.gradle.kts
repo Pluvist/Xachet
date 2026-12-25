@@ -21,8 +21,8 @@ android {
         applicationId = "com.pluvist.xachet"
         minSdk = if (platformPdfOnly) 35 else 33
         targetSdk = 37
-        versionCode = 60
-        versionName = "0.19.84"
+        versionCode = 61
+        versionName = "0.19.85"
         buildConfigField("boolean", "BENCHMARK_FIXTURES", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -58,7 +58,8 @@ android {
             matchingFallbacks += "release"
         }
     }
-    packaging.dex.useLegacyPackaging = true
+    // Let ART map aligned DEX directly from the APK instead of storing a second expanded copy.
+    packaging.dex.useLegacyPackaging = false
     packaging.resources.excludes += setOf(
         // Transcript extraction opens PDFs without a private key. These optional PQC tables
         // are used only by Bouncy Castle's Picnic and SIKE algorithms.

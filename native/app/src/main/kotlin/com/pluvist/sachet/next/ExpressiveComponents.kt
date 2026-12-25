@@ -13,6 +13,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,6 +70,7 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.MediumFlexibleTopAppBar
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -84,7 +87,11 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.text as semanticsText
@@ -499,6 +506,47 @@ internal fun ExpressiveSelectorRow(
             )
         },
     )
+}
+
+/** One scrolling viewport, with its height and drag anchors owned by the native sheet. */
+@Composable
+internal fun ExpressiveFormSheet(
+    sheetState: SheetState,
+    onDismiss: () -> Unit,
+    gesturesEnabled: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        sheetGesturesEnabled = gesturesEnabled,
+        shape = MaterialTheme.shapes.extraLargeIncreased,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        val scroll = rememberScrollState()
+        val boundary = remember(scroll) {
+            object : NestedScrollConnection {
+                private var returningToTop = false
+
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    // A swipe that scrolled the form back to its start must not also
+                    // drag the sheet away. A new downward gesture at the top still can.
+                    if (consumed.y > 0f) returningToTop = true
+                    return if (returningToTop && available.y > 0f) Offset(0f, available.y) else Offset.Zero
+                }
+
+                override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                    val absorb = returningToTop && available.y > 0f
+                    returningToTop = false
+                    return if (absorb) Velocity(0f, available.y) else Velocity.Zero
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().nestedScroll(boundary).verticalScroll(scroll),
+            content = content,
+        )
+    }
 }
 
 /** Modal bottom sheet presenting choices in an M3 Expressive segmented radio group. */

@@ -13,16 +13,7 @@ import kotlin.math.max
 
 /** Renders the 4x2 horizontal Material 3 Expressive Bento widget sharing timeline state with Home. */
 object CourseWidgetWideRenderer {
-    fun render(context: Context, data: JSONObject, now: Long, width: Int, height: Int): RemoteViews {
-        val source = data.optJSONArray("lessons")
-        val lessons = (0 until (source?.length() ?: 0)).mapNotNull { index ->
-            val value = source!!.optJSONObject(index) ?: return@mapNotNull null
-            val start = value.optLong("start")
-            val end = value.optLong("end")
-            if (start <= 0 || end <= start) return@mapNotNull null
-            LiveLesson(value.optString("title"), value.optString("place"), start, end)
-        }
-        val state = CourseTimeline.resolve(now, lessons)
+    fun render(context: Context, data: JSONObject, now: Long, width: Int, height: Int, state: LiveCourseState): RemoteViews {
         val ready = data.optBoolean("ready")
         val current = state.current.takeIf { ready }
         val next = state.next.takeIf { ready }

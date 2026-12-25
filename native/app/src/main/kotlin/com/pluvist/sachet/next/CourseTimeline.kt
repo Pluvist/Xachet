@@ -3,7 +3,11 @@ package com.pluvist.sachet.next
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.Locale
+import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.Instant
 
 data class LiveLesson(val title: String, val place: String, val start: Long, val end: Long,
     val section: Int = 0, val group: String = "")
@@ -24,7 +28,25 @@ data class CourseLivePresentation(
 
 /** Uses the same resolved section timestamps as the native homepage and widgets. */
 object CourseTimeline {
-    fun lessons(data: JSONObject): List<LiveLesson> {
+    /** Store each course once, even for a full semester of multi-section meetings. */
+    internal fun recurring(courses: List<Course>): JSONArray = JSONArray().apply {
+        for (course in courses) {
+            put(JSONObject()
+                .put("title", course.title).put("place", course.place).put("group", course.id)
+                .put("day", course.weekday).put("weeks", JSONArray(course.weeks.sorted()))
+                .put("first", course.first).put("last", course.last).put("staggered", course.staggered))
+        }
+    }
+
+    fun lessons(
+        data: JSONObject, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault(),
+    ): List<LiveLesson> {
+        data.optJSONArray("recurring")?.let { rows ->
+            val semester = runCatching { LocalDate.parse(data.optString("semester")) }.getOrNull()
+                ?: return emptyList()
+            return window(rows, semester, Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), zone)
+        }
+        // A widget or boot receiver can run before the first launch after an upgrade.
         val array = data.optJSONArray("lessons") ?: return emptyList()
         return (0 until array.length()).mapNotNull { index ->
             val row = array.optJSONObject(index) ?: return@mapNotNull null
@@ -34,6 +56,47 @@ object CourseTimeline {
                 row.optString("place").ifBlank { "地点待确认" }, start, end,
                 row.optInt("section"), row.optString("group"))
         }.sortedBy { it.start }
+    }
+
+    /** Only today's sections and the next teaching date are needed for display and alarm scheduling. */
+    private fun window(rows: JSONArray, semester: LocalDate, today: LocalDate, zone: ZoneId): List<LiveLesson> {
+        val todayOffset = today.toEpochDay() - semester.toEpochDay()
+        var nextOffset = Long.MAX_VALUE
+        val lessons = ArrayList<LiveLesson>()
+        val future = ArrayList<LiveLesson>()
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            val weeks = row.optJSONArray("weeks") ?: continue
+            val day = row.optInt("day")
+            val first = row.optInt("first")
+            val last = row.optInt("last")
+            if (day !in 1..7 || first !in 1..11 || last !in first..11) continue
+            val weekday = Math.floorMod(day - semester.dayOfWeek.value, 7)
+            val staggered = row.optBoolean("staggered")
+            for (j in 0 until weeks.length()) {
+                val week = weeks.optInt(j)
+                if (week !in 1..60) continue
+                val offset = (week - 1) * 7L + weekday
+                if (offset < todayOffset) continue
+                if (offset > nextOffset) break
+                val target = if (offset == todayOffset) lessons else future
+                if (offset > todayOffset && offset < nextOffset) {
+                    nextOffset = offset
+                    future.clear()
+                }
+                val date = semester.plusDays(offset)
+                for (section in first..last) {
+                    val start = date.atTime(LessonTimes.start(section, staggered)).atZone(zone).toInstant()
+                    val end = date.atTime(LessonTimes.end(section, staggered)).atZone(zone).toInstant()
+                    target.add(LiveLesson(row.optString("title"), row.optString("place").ifBlank { "地点待确认" },
+                        start.toEpochMilli(), end.toEpochMilli(), section, row.optString("group")))
+                }
+                if (offset > todayOffset) break
+            }
+        }
+        lessons.addAll(future)
+        lessons.sortBy { it.start }
+        return lessons
     }
 
     fun dayStart(time: Long, zone: TimeZone = TimeZone.getDefault()): Long =

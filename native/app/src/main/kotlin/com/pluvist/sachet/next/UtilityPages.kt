@@ -487,26 +487,11 @@ internal fun DataPage(
             onDismiss = { showAcademicImport = false },
             onImported = { result ->
                 showAcademicImport = false
-                when (result.experimentResult) {
-                    ExperimentCourseImportResult.IMPORTED -> {
-                        statusMessage = "已导入课表（含 ${result.experimentCourseCount} 节实验课）"
-                        error = null
-                    }
-
-                    ExperimentCourseImportResult.EMPTY -> {
-                        statusMessage = "已导入理论课表，未查询到实验课表"
-                        error = null
-                    }
-
-                    ExperimentCourseImportResult.FAILED -> {
-                        statusMessage = "已导入理论课表"
-                        error = "实验课表导入失败：${result.experimentError ?: "未知错误"}"
-                    }
-
-                    ExperimentCourseImportResult.NOT_REQUESTED -> {
-                        statusMessage = "已导入理论课表"
-                        error = null
-                    }
+                error = result.syncWarning
+                statusMessage = if (error != null) null else when (result.experimentResult) {
+                    ExperimentCourseImportResult.IMPORTED -> "已导入课表（含 ${result.experimentCourseCount} 节实验课）"
+                    ExperimentCourseImportResult.EMPTY -> "已导入理论课表，未查询到实验课表"
+                    else -> "已导入理论课表"
                 }
             },
         )
@@ -807,6 +792,16 @@ internal fun TranscriptPage(
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
+    val transcriptSession = remember { java.util.UUID.randomUUID() }
+    LaunchedEffect(repository, transcriptSession) {
+        try {
+            awaitCancellation()
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                repository.releaseTranscript(transcriptSession)
+            }
+        }
+    }
     var view by remember { mutableStateOf(TranscriptView.FORM) }
     var types by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var selected by remember { mutableStateOf("") }
@@ -868,7 +863,7 @@ internal fun TranscriptPage(
             try {
                 require(selected.isNotBlank()) { "请先选择成绩单格式" }
                 val pdf = file?.takeIf { fileFormat == selected }
-                    ?: repository.transcript(selected).also {
+                    ?: repository.transcript(selected, transcriptSession).also {
                         file = it
                         fileFormat = selected
                         indexedFile = null
@@ -1107,7 +1102,7 @@ internal fun TranscriptPage(
                                     downloading = true
                                     error = null
                                     try {
-                                        val downloaded = repository.transcript(selected)
+                                        val downloaded = repository.transcript(selected, transcriptSession)
                                         file = downloaded
                                         fileFormat = selected
                                         indexedFile = null
