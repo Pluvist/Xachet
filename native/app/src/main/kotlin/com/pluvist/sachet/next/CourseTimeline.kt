@@ -5,6 +5,7 @@ import java.util.TimeZone
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.DateTimeException
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.Instant
@@ -28,57 +29,98 @@ data class CourseLivePresentation(
 
 /** Uses the same resolved section timestamps as the native homepage and widgets. */
 object CourseTimeline {
-    /** Store each course once, even for a full semester of multi-section meetings. */
+    private val byStart = Comparator<LiveLesson> { a, b -> a.start.compareTo(b.start) }
+    private const val MAX_WEEKS = 60
+    private fun weekBit(week: Int) = if (week in 1..MAX_WEEKS) 1L shl (week - 1) else 0L
+    // Android's optString turns JSON null into the literal "null".
+    private fun text(value: Any?) = value as? String ?: ""
+    private fun place(value: Any?) = text(value).ifBlank { "地点待确认" }
+
+    // [title, place, group, weekday, first, last, teaching weeks, staggered?]
+    // A JSON integer keeps all 60 week bits in a Long, including non-consecutive weeks.
     internal fun recurring(courses: List<Course>): JSONArray = JSONArray().apply {
         for (course in courses) {
-            put(JSONObject()
-                .put("title", course.title).put("place", course.place).put("group", course.id)
-                .put("day", course.weekday).put("weeks", JSONArray(course.weeks.sorted()))
-                .put("first", course.first).put("last", course.last).put("staggered", course.staggered))
+            var weeks = 0L
+            for (week in course.weeks) weeks = weeks or weekBit(week)
+            val row = JSONArray().put(course.title).put(course.place).put(course.id)
+                .put(course.weekday).put(course.first).put(course.last).put(weeks)
+            if (course.staggered) row.put(true)
+            put(row)
         }
+    }
+
+    // Boot and widget callbacks may receive a pre-upgrade snapshot before republish().
+    private fun legacyRow(row: JSONObject): JSONArray? {
+        val source = row.optJSONArray("weeks") ?: return null
+        var weeks = 0L
+        for (i in 0 until source.length()) weeks = weeks or weekBit(source.optInt(i))
+        return JSONArray().put(row.opt("title")).put(row.opt("place")).put(row.opt("group"))
+            .put(row.optInt("day")).put(row.optInt("first")).put(row.optInt("last")).put(weeks)
+            .put(row.optBoolean("staggered"))
     }
 
     fun lessons(
         data: JSONObject, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault(),
     ): List<LiveLesson> {
         data.optJSONArray("recurring")?.let { rows ->
-            val semester = runCatching { LocalDate.parse(data.optString("semester")) }.getOrNull()
-                ?: return emptyList()
-            return window(rows, semester, Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), zone)
+            return try {
+                val semester = LocalDate.parse(data.optString("semester"))
+                window(rows, semester, Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), zone)
+            } catch (_: DateTimeException) {
+                emptyList()
+            } catch (_: ArithmeticException) {
+                // A valid ISO date can still be outside the epoch-millisecond range.
+                emptyList()
+            }
         }
-        // A widget or boot receiver can run before the first launch after an upgrade.
+        // The original snapshot stored absolute timestamps for every section.
         val array = data.optJSONArray("lessons") ?: return emptyList()
-        return (0 until array.length()).mapNotNull { index ->
-            val row = array.optJSONObject(index) ?: return@mapNotNull null
+        val lessons = ArrayList<LiveLesson>()
+        for (index in 0 until array.length()) {
+            val row = array.optJSONObject(index) ?: continue
             val start = row.optLong("start"); val end = row.optLong("end")
-            val title = row.optString("title").trim()
-            if (title.isBlank() || start <= 0 || end <= start) null else LiveLesson(title,
-                row.optString("place").ifBlank { "地点待确认" }, start, end,
-                row.optInt("section"), row.optString("group"))
-        }.sortedBy { it.start }
+            val title = text(row.opt("title")).trim()
+            if (title.isBlank() || start <= 0 || end <= start) continue
+            lessons.add(LiveLesson(title, place(row.opt("place")), start, end,
+                row.optInt("section"), text(row.opt("group"))))
+        }
+        lessons.sortWith(byStart)
+        return lessons
     }
 
     /** Only today's sections and the next teaching date are needed for display and alarm scheduling. */
     private fun window(rows: JSONArray, semester: LocalDate, today: LocalDate, zone: ZoneId): List<LiveLesson> {
         val todayOffset = today.toEpochDay() - semester.toEpochDay()
+        if (todayOffset >= MAX_WEEKS * 7) return emptyList()
+        val remainingWeeks = -1L shl (todayOffset.coerceAtLeast(0) / 7).toInt()
         var nextOffset = Long.MAX_VALUE
         val lessons = ArrayList<LiveLesson>()
         val future = ArrayList<LiveLesson>()
         for (i in 0 until rows.length()) {
-            val row = rows.optJSONObject(i) ?: continue
-            val weeks = row.optJSONArray("weeks") ?: continue
-            val day = row.optInt("day")
-            val first = row.optInt("first")
-            val last = row.optInt("last")
+            val row = rows.optJSONArray(i) ?: rows.optJSONObject(i)?.let(::legacyRow) ?: continue
+            val day = row.optInt(3)
+            val first = row.optInt(4)
+            val last = row.optInt(5)
             if (day !in 1..7 || first !in 1..11 || last !in first..11) continue
+            // optLong would truncate fractions and round string values through Double on Android.
+            val mask = when (val value = row.opt(6)) {
+                is Int -> value.toLong()
+                is Long -> value
+                else -> continue
+            }
+            if (mask !in 1L until (1L shl MAX_WEEKS)) continue
+            var weeks = mask and remainingWeeks
             val weekday = Math.floorMod(day - semester.dayOfWeek.value, 7)
-            val staggered = row.optBoolean("staggered")
-            for (j in 0 until weeks.length()) {
-                val week = weeks.optInt(j)
-                if (week !in 1..60) continue
-                val offset = (week - 1) * 7L + weekday
+            val staggered = row.optBoolean(7)
+            while (weeks != 0L) {
+                val offset = weeks.countTrailingZeroBits() * 7L + weekday
+                weeks = weeks and (weeks - 1)
                 if (offset < todayOffset) continue
                 if (offset > nextOffset) break
+                val title = text(row.opt(0))
+                if (title.isBlank()) break
+                val place = place(row.opt(1))
+                val group = text(row.opt(2))
                 val target = if (offset == todayOffset) lessons else future
                 if (offset > todayOffset && offset < nextOffset) {
                     nextOffset = offset
@@ -88,14 +130,13 @@ object CourseTimeline {
                 for (section in first..last) {
                     val start = date.atTime(LessonTimes.start(section, staggered)).atZone(zone).toInstant()
                     val end = date.atTime(LessonTimes.end(section, staggered)).atZone(zone).toInstant()
-                    target.add(LiveLesson(row.optString("title"), row.optString("place").ifBlank { "地点待确认" },
-                        start.toEpochMilli(), end.toEpochMilli(), section, row.optString("group")))
+                    target.add(LiveLesson(title, place, start.toEpochMilli(), end.toEpochMilli(), section, group))
                 }
                 if (offset > todayOffset) break
             }
         }
         lessons.addAll(future)
-        lessons.sortBy { it.start }
+        lessons.sortWith(byStart)
         return lessons
     }
 
@@ -110,8 +151,8 @@ object CourseTimeline {
         val tomorrow = Calendar.getInstance(zone).apply {
             timeInMillis = midnight; add(Calendar.DAY_OF_MONTH, 1)
         }.timeInMillis
-        val today = lessons.filter { it.start >= midnight && it.start < tomorrow && it.end > it.start }
-            .sortedBy { it.start }
+        val today = lessons.filterTo(ArrayList()) { it.start >= midnight && it.start < tomorrow && it.end > it.start }
+        today.sortWith(byStart)
         val current = today.firstOrNull { it.start <= now && it.end > now }
         val next = today.firstOrNull { if (current == null) it.start > now else it.start >= current.end }
         val phase = when {
@@ -129,18 +170,26 @@ object CourseTimeline {
         state.current != null || (state.next != null &&
             (state.today.any { it.start <= now } || state.next.start - now <= 30*60_000L))
 
-    fun nextWake(now: Long, lessons: List<LiveLesson>, state: LiveCourseState,
-        dismissed: Boolean = false, zone: TimeZone = TimeZone.getDefault()): Long? {
-        if (dismissed || state.phase == LiveCoursePhase.NONE) {
-            return lessons.asSequence().filter { it.start >= state.tomorrow && it.end > it.start }
-                .minByOrNull { it.start }?.let { dayStart(it.start, zone) }
-        }
-        if (state.phase == LiveCoursePhase.COMPLETED) return state.tomorrow
+    internal fun nextBoundary(now: Long, state: LiveCourseState): Long {
         var boundary = state.tomorrow
         for (lesson in state.today) {
             if (lesson.start > now) boundary = minOf(boundary, lesson.start)
             if (lesson.end > now) boundary = minOf(boundary, lesson.end)
         }
+        return boundary
+    }
+
+    fun nextWake(now: Long, lessons: List<LiveLesson>, state: LiveCourseState,
+        dismissed: Boolean = false, zone: TimeZone = TimeZone.getDefault()): Long? {
+        if (dismissed || state.phase == LiveCoursePhase.NONE) {
+            var next = Long.MAX_VALUE
+            for (lesson in lessons) {
+                if (lesson.start >= state.tomorrow && lesson.end > lesson.start) next = minOf(next, lesson.start)
+            }
+            return if (next == Long.MAX_VALUE) null else dayStart(next, zone)
+        }
+        if (state.phase == LiveCoursePhase.COMPLETED) return state.tomorrow
+        val boundary = nextBoundary(now, state)
         val promoteAt = if (promote(state, now)) null else
             state.next?.start?.minus(30*60_000L)?.takeIf { it > now }
         val fiveMinAt = if (state.phase == LiveCoursePhase.WAITING) {

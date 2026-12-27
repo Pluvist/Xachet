@@ -208,6 +208,38 @@ object CourseParser {
 
     fun fromServer(body: String): List<Course> = fromServer(JSONObject(body))
 
+    /** Never write the derived meeting ID back as jxb_id on each import. */
+    internal fun forImport(body: String): JSONObject {
+        if (!body.trimStart().startsWith("[")) {
+            val source = JSONObject(body)
+            validateImport(source)
+            return JSONObject().put("kbList", source.getJSONArray("kbList")).apply {
+                source.optJSONObject("xsxx")?.let { put("xsxx", it) }
+                source.optJSONArray(EXPERIMENT_COURSES_KEY)?.let { put(EXPERIMENT_COURSES_KEY, it) }
+            }
+        }
+        val rows = JSONArray()
+        val legacy = fromLegacy(body)
+        for (row in legacy) {
+            require(row.weeks.isNotEmpty() && row.weeks.all { it in 1..60 }) { "课程周次无效" }
+            if (row.isExperiment) continue
+            rows.put(JSONObject().put("jxb_id", row.id).put("kcmc", row.title)
+                .put("cdmc", row.place).put("xm", row.teacher).put("xqj", row.weekday.toString())
+                .put("jc", "${row.first}-${row.last}节").put("zcd", row.weeks.sorted().joinToString(",")))
+        }
+        val experiments = legacy.filter { it.isExperiment }
+        return JSONObject().put("kbList", rows).apply {
+            if (experiments.isNotEmpty()) put(EXPERIMENT_COURSES_KEY, serializeExperimentCourses(experiments))
+            validateImport(this)
+        }
+    }
+
+    private fun validateImport(source: JSONObject) {
+        val courses = fromServer(source)
+        val labs = if (source.has(EXPERIMENT_COURSES_KEY)) source.getJSONArray(EXPERIMENT_COURSES_KEY).length() else 0
+        require(courses.size == source.getJSONArray("kbList").length() + labs) { "实验课记录不完整或重复" }
+    }
+
     internal fun fromServer(root: JSONObject): List<Course> {
         val rows = root.getJSONArray("kbList")
         val regularCourses = (0 until rows.length()).map { index ->

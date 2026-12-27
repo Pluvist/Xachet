@@ -40,6 +40,16 @@ import org.junit.Test
 
 class ExpressiveThemeTest {
     @Test
+    fun restoredProfileStackSkipsRetiredEditorAndKeepsAdjacentPages() {
+        val restored = listOf("profile", "settings", "appearance", "files", "fileManager")
+            .mapNotNull(::routeFromDestination)
+        assertEquals(
+            listOf(DetailRoute.Profile, DetailRoute.Settings, DetailRoute.Files, DetailRoute.FileManager),
+            restored,
+        )
+    }
+
+    @Test
     fun seedColorParsingAndFormattingRoundTripsCleanly() {
         val parsed = parseHexColor("#0088FF")
         assertEquals("#0088FF", formatHexColor(parsed))

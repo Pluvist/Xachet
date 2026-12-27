@@ -14,6 +14,7 @@ import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -63,8 +64,7 @@ open class CourseWidgetProvider : AppWidgetProvider() {
             val wideIds = runCatching {
                 manager.getAppWidgetIds(ComponentName(context, CourseWidgetWideProvider::class.java))
             }.getOrDefault(IntArray(0))
-            val widgets = squareIds.map { it to false } + wideIds.map { it to true }
-            if (widgets.isEmpty()) {
+            if (squareIds.isEmpty() && wideIds.isEmpty()) {
                 runCatching {
                     (context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager)?.cancel(refreshIntent(context))
                 }
@@ -72,14 +72,36 @@ open class CourseWidgetProvider : AppWidgetProvider() {
             }
 
             val data = CourseLiveActivity.data(context)
+            val lessons = if (data.optBoolean("ready")) CourseTimeline.lessons(data, now) else emptyList()
+            val state = CourseTimeline.resolve(now, lessons)
+            val refresh = refreshIntent(context)
+            if (squareIds.isNotEmpty()) updateSquares(context, manager, squareIds, data, state, now, refresh)
+            for (id in wideIds) {
+                val options = manager.getAppWidgetOptions(id)
+                val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 110)
+                val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
+                manager.updateAppWidget(id, CourseWidgetWideRenderer.render(context, data, now, width, height, state))
+            }
+
+            val boundary = CourseTimeline.nextBoundary(now, state)
+            val trigger = if (state.current != null) minOf(boundary, now + 60_000) else boundary
+            val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            alarm.set(AlarmManager.RTC, trigger + 1000, refresh)
+        }
+
+        private fun updateSquares(
+            context: Context, manager: AppWidgetManager, ids: IntArray, data: JSONObject,
+            state: LiveCourseState, now: Long, refresh: PendingIntent,
+        ) {
             val ready = data.optBoolean("ready")
-            val state = CourseTimeline.resolve(now, if (ready) CourseTimeline.lessons(data, now) else emptyList())
-            val tomorrow = state.tomorrow
             val today = state.today
             val current = state.current
             val next = state.next
             val shown = current ?: next
-            val remaining = today.filter { it.start > now && it.group != shown?.group }.distinctBy { it.group }
+            val remaining = HashSet<String>()
+            for (lesson in today) {
+                if (lesson.start > now && lesson.group != shown?.group) remaining.add(lesson.group)
+            }
 
             val tone = when {
                 current != null -> WidgetCourseTone.InClass
@@ -102,14 +124,15 @@ open class CourseWidgetProvider : AppWidgetProvider() {
             val weekday = SimpleDateFormat("EEEE", Locale.CHINA).format(now)
             val timeFormat = SimpleDateFormat("HH:mm", Locale.ROOT)
 
-            for ((id, wide) in widgets) {
+            val open = PendingIntent.getActivity(
+                context, 773,
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            for (id in ids) {
                 val options = manager.getAppWidgetOptions(id)
                 val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 110)
                 val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
-                if (wide) {
-                    manager.updateAppWidget(id, CourseWidgetWideRenderer.render(context, data, now, width, height, state))
-                    continue
-                }
 
                 val compact = width < 230 || height < 220
                 val view = RemoteViews(
@@ -132,7 +155,7 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                     view.setViewVisibility(R.id.widget_footer_row, if (contentHeight < 115) View.GONE else View.VISIBLE)
                     val scale = maxOf(1f, context.resources.configuration.fontScale / 1.25f)
                     view.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, 16f / scale)
-                    for (text in listOf(R.id.widget_date, R.id.widget_week, R.id.widget_time, R.id.widget_place)) {
+                    for (text in intArrayOf(R.id.widget_date, R.id.widget_week, R.id.widget_time, R.id.widget_place)) {
                         view.setTextViewTextSize(text, TypedValue.COMPLEX_UNIT_SP, 10f / scale)
                     }
                     view.setTextViewTextSize(R.id.widget_footer, TypedValue.COMPLEX_UNIT_SP, 9f / scale)
@@ -168,7 +191,13 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                 view.setViewVisibility(R.id.widget_details, if (shown == null) View.GONE else View.VISIBLE)
                 view.setTextViewText(
                     R.id.widget_footer,
-                    when {
+                    if (compact) when {
+                        current != null -> "余${(current.end - now + 59999) / 60000}分钟" +
+                            if (remaining.isEmpty()) "" else " · 另${remaining.size}门"
+                        next != null -> if (remaining.isEmpty()) "今日最后一门" else "待上课 · 另${remaining.size}门"
+                        !ready -> "点击导入课表"
+                        else -> "享受今日自由时光"
+                    } else when {
                         !ready -> "点击导入本地或教务课表"
                         current != null -> if (remaining.isEmpty()) "正在上课 · 最后一门" else "正在上课 · 余${remaining.size}门"
                         next != null -> if (remaining.isEmpty()) "待上课 · 今日最后一门" else "待上课 · 其他${remaining.size}门"
@@ -189,19 +218,6 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                 }
                 view.setTextViewText(R.id.widget_dots, dots)
                 view.setViewVisibility(R.id.widget_dots, if (compact && width < 150) View.GONE else View.VISIBLE)
-
-                if (compact) {
-                    view.setTextViewText(
-                        R.id.widget_footer,
-                        when {
-                            current != null -> "余${(current.end - now + 59999) / 60000}分钟" +
-                                if (remaining.isEmpty()) "" else " · 另${remaining.size}门"
-                            next != null -> if (remaining.isEmpty()) "今日最后一门" else "待上课 · 另${remaining.size}门"
-                            !ready -> "点击导入课表"
-                            else -> "享受今日自由时光"
-                        },
-                    )
-                }
 
                 view.setViewVisibility(R.id.widget_countdown, if (current != null && !compact) View.VISIBLE else View.GONE)
                 view.setTextViewText(
@@ -224,35 +240,11 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                     if (shown == null) R.drawable.widget_check else R.drawable.widget_going,
                 )
 
-                val open = Intent(context, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                view.setOnClickPendingIntent(
-                    R.id.widget_root,
-                    PendingIntent.getActivity(
-                        context,
-                        773,
-                        open,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    ),
-                )
-                view.setOnClickPendingIntent(R.id.widget_state_icon, refreshIntent(context))
+                view.setOnClickPendingIntent(R.id.widget_root, open)
+                view.setOnClickPendingIntent(R.id.widget_state_icon, refresh)
                 view.setContentDescription(R.id.widget_state_icon, "刷新课程状态")
                 manager.updateAppWidget(id, view)
             }
-
-            // Refresh at actual lesson boundaries and midnight; no permanent service.
-            var boundary = tomorrow
-            for (lesson in today) {
-                if (lesson.start > now) boundary = minOf(boundary, lesson.start)
-                if (lesson.end > now) boundary = minOf(boundary, lesson.end)
-            }
-            val trigger = minOf(
-                boundary,
-                tomorrow,
-                if (current != null) now + 60000 else tomorrow,
-            ) + 1000
-            val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            alarm.set(AlarmManager.RTC, trigger, refreshIntent(context))
         }
     }
 }

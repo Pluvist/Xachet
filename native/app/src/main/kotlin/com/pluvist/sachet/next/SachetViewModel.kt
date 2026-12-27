@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.*
 private val coursePublicationSettingKeys=setOf("semesterStartDate","themeMode","isEnableCourseLiveActivity")
 
 @Immutable
-data class AppData(val courses:List<Course> = emptyList(),val account:Account=Account(),val loading:Boolean=true,val message:String?=null,val scheduleNotice:String?=null,val scheduleNoticeIsError:Boolean=false,val settingsSnapshot:String="{}",val appearanceSnapshot:String="{}",val hasSchedule:Boolean=false,val colors:Map<String,String> = emptyMap(),val reloadRevision:Int=0,val reloadFromClick:Boolean=false,val initialized:Boolean=false)
+data class AppData(val courses:List<Course> = emptyList(),val account:Account=Account(),val loading:Boolean=true,val message:String?=null,val scheduleNotice:String?=null,val scheduleNoticeIsError:Boolean=false,val settingsSnapshot:String="{}",val scheduleZoom:Float=1f,val hasSchedule:Boolean=false,val colors:Map<String,String> = emptyMap(),val reloadRevision:Int=0,val reloadFromClick:Boolean=false,val initialized:Boolean=false)
 class SachetViewModel(app:Application):AndroidViewModel(app) {
     val repository=AcademicRepository(app)
     internal val focus=FocusTimerController(app,viewModelScope)
@@ -35,7 +35,7 @@ class SachetViewModel(app:Application):AndroidViewModel(app) {
             val courses=restore(emptyList()){repository.cached()}
             val colors=restore(emptyMap()){repository.colors()}
             AppData(courses=courses,loading=false,initialized=true,message=failure,
-                settingsSnapshot=repository.settings().toString(),appearanceSnapshot=repository.appearance().toString(),
+                settingsSnapshot=repository.settings().toString(),scheduleZoom=repository.scheduleZoom,
                 hasSchedule=repository.hasSchedule(),colors=colors)
         } } catch(error:CancellationException){throw error}
         catch(error:Exception){AppData(loading=false,initialized=true,message=error.message?:"本地课表读取失败")}
@@ -170,10 +170,6 @@ class SachetViewModel(app:Application):AndroidViewModel(app) {
         if(changed&&values.keys.any{it in coursePublicationSettingKeys})
             repository.republish()
     }
-    suspend fun saveAppearance(json:org.json.JSONObject) {
-        withContext(Dispatchers.IO){repository.saveAppearance(json)}
-        mutable.update{it.copy(appearanceSnapshot=json.toString())}
-    }
     fun setRoutine(course:Course,routine:String)=launch {
         val courses=repository.setRoutine(course,routine)
         mutable.update{it.copy(courses=courses,settingsSnapshot=repository.settings().toString())}
@@ -197,7 +193,10 @@ class SachetViewModel(app:Application):AndroidViewModel(app) {
         mutable.update{it.copy(courses=courses,hasSchedule=hasSchedule,reloadRevision=it.reloadRevision+1)}
         onDone()
     }
-    fun setCardHeight(height:Float)=launch { saveAppearance(repository.appearance().put("cardHeight",height.toDouble())) }
+    fun setScheduleZoom(zoom: Float) {
+        repository.scheduleZoom = zoom
+        mutable.update { it.copy(scheduleZoom = zoom) }
+    }
     fun reloadLocal()=launch {
         val courses=repository.cached();val colors=repository.colors()
         repository.restoreScheduleExams()

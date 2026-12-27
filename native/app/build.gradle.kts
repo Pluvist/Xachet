@@ -21,8 +21,8 @@ android {
         applicationId = "com.pluvist.xachet"
         minSdk = if (platformPdfOnly) 35 else 33
         targetSdk = 37
-        versionCode = 61
-        versionName = "0.19.85"
+        versionCode = 62
+        versionName = "0.19.86"
         buildConfigField("boolean", "BENCHMARK_FIXTURES", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -60,7 +60,10 @@ android {
     }
     // Let ART map aligned DEX directly from the APK instead of storing a second expanded copy.
     packaging.dex.useLegacyPackaging = false
+    // The app ships Chinese UI and uses the libraries' English fallback.
+    androidResources.localeFilters += setOf("zh", "en")
     packaging.resources.excludes += setOf(
+        "DebugProbesKt.bin",
         // Transcript extraction opens PDFs without a private key. These optional PQC tables
         // are used only by Bouncy Castle's Picnic and SIKE algorithms.
         "org/bouncycastle/pqc/crypto/picnic/*.properties",
@@ -88,6 +91,7 @@ val prepareLegalAssets=tasks.register<Copy>("prepareLegalAssets") {
     into(layout.buildDirectory.dir("generated/legal-assets/legal"))
 }
 tasks.named("preBuild").configure{dependsOn(prepareLegalAssets)}
+if (!platformPdfOnly) apply(from = rootProject.file("pdfbox-assets.gradle"))
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.compose.ui:ui")
@@ -101,7 +105,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     implementation("org.jsoup:jsoup:1.22.1")
-    if (!platformPdfOnly) implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("com.google.re2j:re2j:1.8")
     implementation("com.google.errorprone:error_prone_annotations:2.36.0")
     implementation("com.google.code.findbugs:jsr305:3.0.2")

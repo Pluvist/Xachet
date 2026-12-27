@@ -190,8 +190,9 @@ class AcademicRepository(private val context:Context) {
     }
     private val prefs by lazy { context.getSharedPreferences("FlutterSharedPreferences",Context.MODE_PRIVATE) }
     fun settings()=runCatching{JSONObject(prefs.getString("flutter.appSettings","{}")?:"{}")}.getOrElse{JSONObject()}
-    fun appearance()=runCatching{JSONObject(prefs.getString("flutter.courseCardSettings","{}")?:"{}")}.getOrElse{JSONObject()}
-    fun saveAppearance(value:JSONObject){check(prefs.edit().putString("flutter.courseCardSettings",value.toString()).commit()){ "保存课表外观失败" }}
+    var scheduleZoom: Float
+        get() = prefs.getFloat("native.scheduleZoom", 1f)
+        set(value) { prefs.edit().putFloat("native.scheduleZoom", value).apply() }
     /** Merge under one process-wide lock: network refresh and UI saves share this document. */
     private fun updateSettings(message:String="保存设置失败",update:(JSONObject)->Unit):Boolean = synchronized(settingsDataLock) {
         val current=settings()
@@ -211,7 +212,16 @@ class AcademicRepository(private val context:Context) {
         val objectValue=JSONObject(file.readText())
         objectValue.keys().asSequence().associateWith{objectValue.getString(it)}
     }
-    fun hasSchedule()=File(context.filesDir,"native-schedule.json").exists() ||
+    private val scheduleFile = File(context.filesDir, "native-schedule.json")
+    private val customFile = File(context.filesDir, "native-custom-courses.json")
+
+    private fun readSnapshot(file: File): String =
+        LocalJsonCodec.decode(AtomicFile(file).readFully())
+
+    private fun writeSnapshot(file: File, text: String) =
+        writeAtomic(file, LocalJsonCodec.encode(text))
+
+    fun hasSchedule()=scheduleFile.exists() ||
         settings().optString("classScheduleFilePath").takeIf{it.isNotBlank()}?.let{File(it).isFile}==true ||
         synchronized(scheduleDataLock){readCustomCoursesSnapshot().isNotEmpty()}
     private suspend fun <T> authorized(action:suspend (Account)->T):T = withContext(Dispatchers.IO) {
@@ -233,6 +243,10 @@ class AcademicRepository(private val context:Context) {
     private fun bindLegacySchedule() {
         val root = scheduleSnapshot() ?: return
         if (root.has("nativeOwner")) return
+        writeOwnedSchedule(root)
+    }
+
+    private fun writeOwnedSchedule(root: JSONObject) {
         val old = accounts.read()
         val oldId = root.optJSONObject("xsxx")?.optString("XH").orEmpty()
         val owner = when {
@@ -240,7 +254,7 @@ class AcademicRepository(private val context:Context) {
             old.studentID.isNotBlank() || old.cookie.isNotBlank() -> cacheOwner(old)
             else -> "local"
         }
-        writeJson(File(context.filesDir, "native-schedule.json"), root.put("nativeOwner", owner))
+        writeSnapshot(scheduleFile, root.put("nativeOwner", owner).toString())
     }
 
     private fun replaceAccount(account: Account) = synchronized(scheduleDataLock) {
@@ -286,16 +300,16 @@ class AcademicRepository(private val context:Context) {
         }else fetchRows(feature.query,account,data,if(feature.key=="gpa")600_000 else 30_000)
         check(accounts.read().studentID==account.studentID) { "账号已变更，未保存旧账号的查询结果" }
         val cached=JSONObject().put("parameters",JSONObject(parameters)).put("rows",JSONArray(result)).put("savedAt",System.currentTimeMillis())
-        writeJson(queryCache(feature, account), cached)
+        writeQueryCache(queryCache(feature, account), cached.toString())
         return result
     }
 
-    private fun writeJson(path: File, value: JSONObject) {
+    private fun writeAtomic(path: File, bytes: ByteArray) {
         val file = AtomicFile(path)
         path.parentFile?.mkdirs()
         val output = file.startWrite()
         try {
-            output.write(value.toString().toByteArray())
+            output.write(bytes)
             file.finishWrite(output)
         } catch (error: Throwable) {
             file.failWrite(output)
@@ -304,10 +318,12 @@ class AcademicRepository(private val context:Context) {
     }
 
     private fun scheduleSnapshot(): JSONObject? {
-        val file = AtomicFile(File(context.filesDir, "native-schedule.json"))
-        if (!file.baseFile.isFile) return null
+        if (!scheduleFile.isFile) return null
         return try {
-            JSONObject(String(file.readFully()))
+            JSONObject(readSnapshot(scheduleFile))
+        } catch (_: java.io.IOException) {
+            // A damaged compressed snapshot must not block a fresh sync or login.
+            null
         } catch (_: org.json.JSONException) {
             null
         }
@@ -317,13 +333,9 @@ class AcademicRepository(private val context:Context) {
 
     private fun readExams(account: Account): JSONObject? {
         if (account.cookie.isBlank() && account.password.isBlank()) return null
-        val file = AtomicFile(queryCache(examFeature, account))
-        if (!file.baseFile.isFile) return null
         return try {
-            JSONObject(String(file.readFully()))
+            readQueryCache(queryCache(examFeature, account), allowScheduleFallback = true)
         } catch (_: java.io.IOException) {
-            null
-        } catch (_: org.json.JSONException) {
             null
         }
     }
@@ -333,13 +345,15 @@ class AcademicRepository(private val context:Context) {
     ) {
         val cache = JSONObject().put("parameters", JSONObject(parameters)).put("rows", JSONArray(rows))
             .put("savedAt", System.currentTimeMillis())
+        val path = queryCache(examFeature, account)
         val matches = cache.forSchedule(term) != null
         if (!matches) {
-            val previous = readExams(account)?.forSchedule(term)
+            // A failed read must not let a filtered search replace the offline timetable.
+            val previous = readQueryCache(path, allowScheduleFallback = true)?.forSchedule(term)
             previous?.remove("schedule")
             cache.put("schedule", previous)
         }
-        writeJson(queryCache(examFeature, account), cache)
+        writeQueryCache(path, cache.toString())
         if (matches) examCourses.value = cache.scheduleExamCourses(semester(), term)
     }
 
@@ -363,17 +377,35 @@ class AcademicRepository(private val context:Context) {
 
     private fun queryCache(feature: QueryFeature, account: Account) =
         File(context.filesDir, "native-query-cache/${cacheOwner(account)}/${feature.key}.json")
+
+    // AtomicFile needs external synchronization. Keep compression outside the disk lock.
+    private fun writeQueryCache(path: File, text: String) {
+        val bytes = LocalJsonCodec.encodeQuery(text)
+        synchronized(LocalJsonCodec) { writeAtomic(path, bytes) }
+    }
+
+    private fun readQueryBytes(path: File) = synchronized(LocalJsonCodec) {
+        AtomicFile(path).openRead().use { LocalJsonCodec.readQuery(it) }
+    }
+
+    private fun readQueryCache(path: File, allowScheduleFallback: Boolean = false): JSONObject? {
+        // openRead restores a legacy .bak, even when the base file is missing.
+        if (!path.isFile && !File(path.path + ".bak").isFile) return null
+        return LocalJsonCodec.parse(readQueryBytes(path), allowScheduleFallback)
+            ?: throw java.io.IOException("查询缓存已损坏")
+    }
+
     suspend fun cachedQuery(feature:QueryFeature):CachedQuery? = withContext(Dispatchers.IO) {
         uiBenchmark?.let{return@withContext it.cached(feature)}
         val account=accounts.read()
         if(account.cookie.isBlank()&&account.password.isBlank())return@withContext null
-        val root = if (feature.key == "exams") {
-            synchronized(scheduleDataLock) { readExams(account) } ?: return@withContext null
-        } else {
-            val file = AtomicFile(queryCache(feature, account))
-            if (!file.baseFile.isFile) return@withContext null
-            JSONObject(String(file.readFully()))
-        }
+        val path = queryCache(feature, account)
+        val root = try {
+            if (feature.key == "exams") synchronized(scheduleDataLock) { readQueryCache(path) }
+            else readQueryCache(path)
+        } catch (_: java.io.IOException) {
+            null
+        } ?: return@withContext null
         val rows=root.getJSONArray("rows");val parameters=root.getJSONObject("parameters")
         CachedQuery(parameters.keys().asSequence().associateWith{parameters.getString(it)},(0 until rows.length()).map{rows.getJSONObject(it)},root.optLong("savedAt"))
     }
@@ -475,8 +507,7 @@ class AcademicRepository(private val context:Context) {
             } else null
             val merged = mergeSchedule(target, owner, previous, theory.getOrNull(), experimentCourses, includeExperiments, warnings)
             val base = CourseParser.fromServer(merged)
-            val schedule = File(context.filesDir, "native-schedule.json")
-            if (theory.isSuccess || experiments?.isSuccess == true) writeJson(schedule, merged)
+            if (theory.isSuccess || experiments?.isSuccess == true) writeSnapshot(scheduleFile, merged.toString())
             target.semesterStartDate?.let { date ->
                 updateSettings("保存学期日期失败") { it.put("semesterStartDate", date.toString()) }
             }
@@ -510,8 +541,7 @@ class AcademicRepository(private val context:Context) {
     } }
     suspend fun cached():List<Course> = withContext(Dispatchers.IO) { synchronized(scheduleDataLock){cachedSnapshot()} }
     private fun readBaseScheduleSnapshot():List<Course> {
-        val file=AtomicFile(File(context.filesDir,"native-schedule.json"))
-        return if(file.baseFile.exists()) CourseParser.fromServer(String(file.readFully())) else {
+        return if (scheduleFile.isFile) CourseParser.fromServer(readSnapshot(scheduleFile)) else {
             val path=settings().optString("classScheduleFilePath")
             if(path.isBlank()) emptyList() else {
                 val legacy=File(path).canonicalFile
@@ -520,17 +550,12 @@ class AcademicRepository(private val context:Context) {
             }
         }
     }
-    private fun customCoursesFile()=File(context.filesDir,"native-custom-courses.json")
-    private fun readCustomCoursesSnapshot():List<Course> {
-        val file=AtomicFile(customCoursesFile())
-        return if(file.baseFile.exists()) CustomCourseCodec.parse(String(file.readFully())) else emptyList()
-    }
-    private fun writeCustomCoursesSnapshot(courses:List<Course>) {
-        val atomic=AtomicFile(customCoursesFile())
-        val stream=atomic.startWrite()
-        try { stream.write(CustomCourseCodec.serialize(courses).toByteArray()); atomic.finishWrite(stream) }
-        catch(e:Throwable) { atomic.failWrite(stream); throw e }
-    }
+    private fun readCustomCoursesSnapshot(): List<Course> =
+        if (customFile.isFile) CustomCourseCodec.parse(readSnapshot(customFile)) else emptyList()
+
+    private fun writeCustomCoursesSnapshot(courses: List<Course>) =
+        writeSnapshot(customFile, CustomCourseCodec.serialize(courses))
+
     private fun cachedSnapshot():List<Course> = applyRoutines(readBaseScheduleSnapshot()+readCustomCoursesSnapshot())
 
     suspend fun addCustomCourse(course:Course):List<Course> = withContext(Dispatchers.IO) {
@@ -600,23 +625,9 @@ class AcademicRepository(private val context:Context) {
         changed
     }
     suspend fun importSchedule(body:String):List<Course> = withContext(Dispatchers.IO) {
-        val trimmed=body.trimStart()
-        val courses=if(trimmed.startsWith("[")) CourseParser.fromLegacy(body) else CourseParser.fromServer(body)
-        val regular=courses.filterNot{it.isExperiment}
-        val experimental=courses.filter{it.isExperiment}
-        val rows=JSONArray()
-        regular.forEach{row->rows.put(JSONObject().put("jxb_id",row.id).put("kcmc",row.title).put("cdmc",row.place).put("xm",row.teacher)
-            .put("xqj",row.weekday.toString()).put("jc","${row.first}-${row.last}节").put("zcd",row.weeks.sorted().joinToString(",")))}
-        val root=JSONObject().put("kbList",rows)
-        if(!trimmed.startsWith("[")) {
-            runCatching{JSONObject(body).optJSONObject("xsxx")}.getOrNull()?.let{xsxx->root.put("xsxx",xsxx)}
-        }
-        if(experimental.isNotEmpty()) {
-            root.put(CourseParser.EXPERIMENT_COURSES_KEY,CourseParser.serializeExperimentCourses(experimental))
-        }
+        val root = CourseParser.forImport(body)
         synchronized(scheduleDataLock) {
-            val atomic=AtomicFile(File(context.filesDir,"native-schedule.json"));val stream=atomic.startWrite()
-            try{stream.write(root.toString().toByteArray());atomic.finishWrite(stream)}catch(e:Throwable){atomic.failWrite(stream);throw e}
+            writeOwnedSchedule(root)
             cachedSnapshot().also{publish(it)}
         }
     }
@@ -698,19 +709,45 @@ class AcademicRepository(private val context:Context) {
     private fun managedFile(value:ManagedDataFile):File {
         val file=File(value.path).canonicalFile
         val allowed=listOf("class_schedule","course_color","cached_data","cached_data_zf","native-query-cache").any{file.toPath().startsWith(File(context.filesDir,it).canonicalFile.toPath())} ||
-            file in listOf(File(context.filesDir,"native-schedule.json").canonicalFile,File(context.filesDir,"native-colors.json").canonicalFile)
+            file in listOf(scheduleFile.canonicalFile,File(context.filesDir,"native-colors.json").canonicalFile)
         require(allowed){"只能访问课程与查询数据文件"};return file
     }
-    suspend fun readManagedFile(value:ManagedDataFile)=withContext(Dispatchers.IO){managedFile(value).readText()}
-    suspend fun deleteManagedFile(value:ManagedDataFile)=withContext(Dispatchers.IO){check(managedFile(value).delete()){ "删除文件失败" }}
+    private fun File.isQueryCache() = toPath().startsWith(File(context.filesDir, "native-query-cache").canonicalFile.toPath())
+    suspend fun readManagedFile(value:ManagedDataFile)=withContext(Dispatchers.IO){
+        val path = managedFile(value)
+        when {
+            path.isQueryCache() -> LocalJsonCodec.decode(readQueryBytes(path))
+            path == scheduleFile -> synchronized(scheduleDataLock) {
+                readSnapshot(path)
+            }
+            else -> path.readText()
+        }
+    }
+    suspend fun deleteManagedFile(value: ManagedDataFile) = withContext(Dispatchers.IO) {
+        val path = managedFile(value)
+        synchronized(if (path.isQueryCache()) LocalJsonCodec else scheduleDataLock) {
+            check(path.delete()) { "删除文件失败" }
+        }
+    }
     suspend fun writeManagedFile(value:ManagedDataFile,body:String)=withContext(Dispatchers.IO){
+        val path = managedFile(value)
+        if (path.isQueryCache()) {
+            LocalJsonCodec.validateEdit(body)
+            writeQueryCache(path, body)
+            return@withContext
+        }
+        if (path == scheduleFile) {
+            val validated = if (body.trimStart().startsWith("[")) CourseParser.forImport(body).toString()
+                else body.also { CourseParser.fromServer(it) }
+            synchronized(scheduleDataLock) { writeSnapshot(path, validated) }
+            return@withContext
+        }
         when(value.kind){
-            "schedule"->if(body.trimStart().startsWith("["))CourseParser.fromLegacy(body)else CourseParser.fromServer(body)
+            "schedule" -> if (body.trimStart().startsWith("[")) CourseParser.fromLegacy(body) else CourseParser.fromServer(body)
             "colors"->error("旧课程配色文件仅供查看")
             else->org.json.JSONTokener(body).nextValue().also{require(it is JSONObject||it is JSONArray){"请输入有效的 JSON 数据"}}
         }
-        val file=AtomicFile(managedFile(value));val output=file.startWrite()
-        try{output.write(body.toByteArray());file.finishWrite(output)}catch(e:Throwable){file.failWrite(output);throw e}
+        writeAtomic(path, body.toByteArray())
     }
     fun semester():LocalDate=settings().optString("semesterStartDate").take(10).let {
         runCatching{LocalDate.parse(it)}.getOrElse{LocalDate.now().with(java.time.DayOfWeek.MONDAY)}

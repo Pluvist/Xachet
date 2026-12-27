@@ -239,11 +239,6 @@ internal sealed interface DetailRoute {
     }
 
     @Immutable
-    data object Appearance : DetailRoute {
-        override val routeKey: String = "appearance"
-    }
-
-    @Immutable
     data object Files : DetailRoute {
         override val routeKey: String = "files"
     }
@@ -270,7 +265,6 @@ internal fun routeFromDestination(destination: String): DetailRoute? = when (des
     "webLogin" -> DetailRoute.WebLogin
     "permissions" -> DetailRoute.Permissions
     "settings" -> DetailRoute.Settings
-    "appearance" -> DetailRoute.Appearance
     "files" -> DetailRoute.Files
     "fileManager" -> DetailRoute.FileManager
     "about" -> DetailRoute.About
@@ -311,7 +305,6 @@ private val DetailStackSaver: Saver<List<DetailRoute>, ArrayList<String>> = Save
                     DetailRoute.WebLogin -> "webLogin"
                     DetailRoute.Permissions -> "permissions"
                     DetailRoute.Settings -> "settings"
-                    DetailRoute.Appearance -> "appearance"
                     DetailRoute.Files -> "files"
                     DetailRoute.FileManager -> "fileManager"
                     DetailRoute.About -> "about"
@@ -1281,7 +1274,7 @@ private fun PrimaryTabScreen(
             courses = rememberTimetable(data.courses, vm),
             semester = semester,
             status = status,
-            appearanceSnapshot = data.appearanceSnapshot,
+            savedZoom = data.scheduleZoom,
             colors = data.colors,
             uiScalePercent = remember(data.settingsSnapshot) {
                 resolveXachetUiScalePercent(
@@ -1297,7 +1290,7 @@ private fun PrimaryTabScreen(
             onOpenLesson = { course, heroKey -> onOpenHero(heroKey, DetailRoute.CourseLesson(course)) },
             onOpenDay = { date, heroKey -> onOpenHero(heroKey, DetailRoute.CourseDay(date)) },
             onRoutineChange = { course, routine -> vm.setRoutine(course, routine) },
-            onScaleCommit = { vm.setCardHeight(it) },
+            onScaleCommit = vm::setScheduleZoom,
             onRefresh = { vm.refresh(fromClick = true) },
             onAddCustomCourse = { course, complete -> vm.saveCustomCourse(course, complete) },
             syncNotice = data.scheduleNotice,
@@ -1385,7 +1378,6 @@ private fun DetailRouteHost(
             DetailRoute.WebLogin -> WebLoginPage(vm = vm, onBack = onBack)
             DetailRoute.Permissions -> PermissionPage(onBack = onBack)
             DetailRoute.Settings -> SettingsPage(vm = vm, onBack = onBack)
-            DetailRoute.Appearance -> AppearancePage(vm = vm, onBack = onBack)
             DetailRoute.Files -> DataPage(data = data, vm = vm, onBack = onBack)
             DetailRoute.FileManager -> FileManagerPage(vm = vm, onBack = onBack)
             DetailRoute.About -> AboutPage(onBack = onBack)

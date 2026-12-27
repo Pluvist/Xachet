@@ -12,12 +12,13 @@
 
 - 文件：`native/app/src/main/res/font/google_sans_flex_vf.ttf`
 - Android 字体由原版 Google Sans Flex（SHA-256 `a9ac770798857d5e8ac593ced42b22e40a7c08cec98319f92b0eccc2783a77ba`）使用 fontTools 4.66.1 生成，保留全部字形和 OpenType 排版特性。重建命令为 `fonttools varLib.instancer original.ttf opsz=10:72 wdth=54:138 wght=300:950 ROND=0:88 slnt=-8:0 --no-recalc-timestamp -o google_sans_flex_vf.ttf`。这些区间覆盖界面字体、课表画布和专注计时数字使用的轴值。
+- 第二阶段运行 `python native/tools/rebuild_google_sans_flex.py --source google_sans_flex_vf.ttf`，移除当前界面轴组合不会用到的增量，并压紧字距表。适用范围见 [重建及验证说明](native/tools/GoogleSansFlex.md)。
 - 来源：https://github.com/google/fonts / https://github.com/googlefonts/googlesans-flex
 - 许可证：SIL Open Font License 1.1，全文见 [GoogleSansFlex-LICENSE](native/app/src/main/assets/legal/GoogleSansFlex-LICENSE) 并内置于应用关于页面法律资产中。
 
 旧账号兼容复用 flutter_secure_storage 9.2.4 的 MIT Java 存储与加密实现，见 [来源与许可](third_party/flutter_secure_storage/SOURCES.md)。
 
-成绩单 PDF 的 Android 13/14 文字搜索使用 [PdfBox-Android 2.0.27.0](https://github.com/TomRoush/PdfBox-Android)，Copyright (c) PdfBox-Android contributors，遵循 [Apache License 2.0](https://github.com/TomRoush/PdfBox-Android/blob/master/LICENSE)。Android 15 及以上直接使用系统 PdfRenderer 文字接口。
+成绩单 PDF 的 Android 13/14 文字搜索使用 [PdfBox-Android 2.0.27.0](https://github.com/TomRoush/PdfBox-Android)，Copyright (c) PdfBox-Android contributors，遵循 [Apache License 2.0](https://github.com/TomRoush/PdfBox-Android/blob/master/LICENSE)。Xachet 修改了资源加载器和打包规则，将 CMap 无损合并并按需还原。Android 15 及以上直接使用系统 PdfRenderer 文字接口。
 
 ## Sachet
 

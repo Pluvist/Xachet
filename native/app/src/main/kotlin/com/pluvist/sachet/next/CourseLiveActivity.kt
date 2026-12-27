@@ -15,11 +15,58 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Locale
 
+private class LiveChannel(
+    private val id: String, private val label: String, private val details: String,
+    private val icon: Int, private val category: String, private val requestCode: Int,
+) {
+    // Channels persist across ticks. Retry failed registration on the next notification.
+    @Volatile private var registered = false
+
+    fun builder(context: Context): Notification.Builder {
+        if (!registered) runCatching {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return@runCatching
+            manager.createNotificationChannel(NotificationChannel(id, label, NotificationManager.IMPORTANCE_LOW).apply {
+                description = details
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+            })
+            registered = true
+        }
+        return Notification.Builder(context, id).setSmallIcon(icon).setColor(0xffffffff.toInt()).setOnlyAlertOnce(true)
+    }
+
+    fun builder(context: Context, pres: CourseLivePresentation): Notification.Builder {
+        val open = PendingIntent.getActivity(
+            context, requestCode,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = builder(context)
+            .setContentIntent(open)
+            .setCategory(category)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setOngoing(pres.ongoing)
+            .setAutoCancel(!pres.ongoing)
+            .setShowWhen(false)
+            .setContentTitle(pres.title)
+            .setContentText(pres.content)
+            .setStyle(Notification.BigTextStyle().setBigContentTitle(pres.title).bigText(pres.content))
+        if (pres.hasProgress) builder.setProgress(pres.progressMax, pres.progressCurrent, false)
+        if (Build.VERSION.SDK_INT >= 36) {
+            if (pres.shortText.isNotBlank()) runCatching { builder.setShortCriticalText(pres.shortText) }
+            runCatching { builder.setRequestPromotedOngoing(pres.requestPromoted) }
+        }
+        return builder
+    }
+}
+
 object CourseLiveActivity {
     const val REFRESH = "com.pluvist.xachet.LIVE_REFRESH"
     const val DISMISS = "com.pluvist.xachet.LIVE_DISMISS"
     internal const val CHANNEL = "course_live_activity"
-    private const val TAG = "course_live_activity"
+    private val channel = LiveChannel(CHANNEL, "课程实时活动", "同步主页课程状态、下课倒计时和下一节课地点",
+        R.drawable.ic_course_live, Notification.CATEGORY_EVENT, 9903)
     internal const val ID = -1958
     private fun prefs(context: Context) = context.getSharedPreferences("course_widget", Context.MODE_PRIVATE)
     private fun manager(context: Context): NotificationManager? =
@@ -30,89 +77,38 @@ object CourseLiveActivity {
         Intent(context, CourseLiveActivityReceiver::class.java).setAction(REFRESH),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     private fun dayKey(now: Long) = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(now)
-    private fun time(time: Long) = SimpleDateFormat("HH:mm", Locale.ROOT).format(time)
-
-    internal fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < 26) return
-        val nm = manager(context) ?: return
-        runCatching {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "课程实时活动", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "同步主页课程状态、下课倒计时和下一节课地点"; setSound(null, null)
-                enableVibration(false); setShowBadge(false)
-            })
-        }
-    }
 
     internal fun buildNotificationBuilder(
         context: Context,
         state: LiveCourseState,
         now: Long = System.currentTimeMillis(),
     ): Notification.Builder {
-        ensureChannel(context)
-        val open = PendingIntent.getActivity(
-            context,
-            9903,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
         val pres = CourseTimeline.present(
             state = state,
             now = now,
             focusLiveActive = FocusLiveActivity.isActive(context) &&
                 !FocusLiveActivity.supportsMultiplePromotedLiveActivities(),
         )
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, CHANNEL) else Notification.Builder(context)
-        builder.setSmallIcon(R.drawable.ic_course_live)
-            .setColor(0xffffffff.toInt())
-            .setContentIntent(open)
-            .setOnlyAlertOnce(true)
-            .setCategory(Notification.CATEGORY_EVENT)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setOngoing(pres.ongoing)
-            .setAutoCancel(!pres.ongoing)
-            .setShowWhen(false)
-            .setContentTitle(pres.title)
-            .setContentText(pres.content)
-            .setStyle(Notification.BigTextStyle().setBigContentTitle(pres.title).bigText(pres.content))
-        if (pres.hasProgress) {
-            builder.setProgress(pres.progressMax, pres.progressCurrent, false)
-        }
-        if (pres.shortText.isNotBlank()) {
-            setShortText(builder, pres.shortText)
-        }
-        if (state.phase == LiveCoursePhase.COMPLETED && Build.VERSION.SDK_INT >= 26) {
+        val builder = channel.builder(context, pres)
+        if (state.phase == LiveCoursePhase.COMPLETED) {
             builder.setTimeoutAfter((state.tomorrow - now).coerceAtLeast(1000L))
-        }
-        if (Build.VERSION.SDK_INT >= 36) {
-            runCatching { builder.setRequestPromotedOngoing(pres.requestPromoted) }
         }
         return builder
     }
 
-    internal fun buildFallbackForegroundNotification(context: Context): Notification {
-        ensureChannel(context)
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, CHANNEL) else Notification.Builder(context)
-        return builder.setSmallIcon(R.drawable.ic_course_live)
-            .setColor(0xffffffff.toInt())
-            .setContentTitle("课程实时状态")
-            .setOngoing(false)
-            .setOnlyAlertOnce(true)
-            .build()
-    }
+    internal fun buildFallbackForegroundNotification(context: Context): Notification =
+        channel.builder(context).setContentTitle("课程实时状态").setOngoing(false).build()
 
     fun data(context: Context): JSONObject = try {
         JSONObject(prefs(context).getString("data", "{}") ?: "{}")
     } catch (_: Exception) { JSONObject() }
 
     internal fun notificationsAllowedFor(context: Context, channelId: String): Boolean {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            runCatching { context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED }
-                .getOrDefault(false).not()
-        ) return false
+        if (!runCatching { context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED }
+                .getOrDefault(false)) return false
         val nm = manager(context) ?: return false
-        if (Build.VERSION.SDK_INT >= 24 && runCatching { !nm.areNotificationsEnabled() }.getOrDefault(true)) return false
-        if (Build.VERSION.SDK_INT >= 26 && runCatching { nm.getNotificationChannel(channelId)?.importance == NotificationManager.IMPORTANCE_NONE }.getOrDefault(false)) return false
-        return true
+        return runCatching { nm.areNotificationsEnabled() }.getOrDefault(false) &&
+            runCatching { nm.getNotificationChannel(channelId)?.importance != NotificationManager.IMPORTANCE_NONE }.getOrDefault(true)
     }
 
     fun notificationsAllowed(context: Context): Boolean = notificationsAllowedFor(context, CHANNEL)
@@ -134,7 +130,11 @@ object CourseLiveActivity {
     }
 
     @Synchronized fun dismissToday(context: Context, day: String?) {
-        prefs(context).edit().putString("liveDismissedDay", day ?: dayKey(System.currentTimeMillis())).commit()
+        val prefs = prefs(context)
+        val dismissed = day ?: dayKey(System.currentTimeMillis())
+        if (prefs.getString("liveDismissedDay", null) != dismissed) {
+            prefs.edit().putString("liveDismissedDay", dismissed).commit()
+        }
         refresh(context)
     }
 
@@ -144,7 +144,7 @@ object CourseLiveActivity {
         val manager = manager(context) ?: return
         val alarm = alarm(context)
         // Migrate the earlier tagged notification to the single service notification.
-        runCatching { manager.cancel(TAG, ID) }
+        runCatching { manager.cancel(CHANNEL, ID) }
         if (!data.optBoolean("liveActivityEnabled") || !data.optBoolean("ready") || !notificationsAllowed(context)) {
             stopCountdown(context); runCatching { manager.cancel(ID) }; runCatching { alarm?.cancel(alarmIntent(context)) }; return
         }
@@ -158,19 +158,20 @@ object CourseLiveActivity {
             val builder = buildNotificationBuilder(context, state, now)
             val notification = builder.build()
             try { manager.notify(ID, notification) } catch (_: RuntimeException) { }
-            val needsLiveTick = state.phase == LiveCoursePhase.IN_CLASS ||
-                (state.phase == LiveCoursePhase.WAITING && CourseTimeline.promote(state, now))
-            if (needsLiveTick) {
+            if (CourseTimeline.promote(state, now)) {
                 startCountdown(context)
             } else {
                 stopCountdown(context)
             }
         }
         val trigger = CourseTimeline.nextWake(now, lessons, state, dismissed)
-        if (alarm != null) {
-            runCatching { alarm.cancel(alarmIntent(context)) }
+        if (alarm != null) runCatching {
+            val pending = alarmIntent(context)
+            // Setting the same PendingIntent replaces its previous alarm.
             if (trigger != null && trigger > now) {
-                runCatching { alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, alarmIntent(context)) }
+                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pending)
+            } else {
+                alarm.cancel(pending)
             }
         }
     }
@@ -187,7 +188,7 @@ object CourseLiveActivity {
         if (!isAppInForeground(context)) return
         val intent = Intent(context, CourseCountdownService::class.java)
         try {
-            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+            context.startForegroundService(intent)
         } catch (error: RuntimeException) {
             // Systems may restrict background starts (e.g. during permission overlay dismissal).
             // The live notification remains posted without crashing.
@@ -197,30 +198,20 @@ object CourseLiveActivity {
     private fun stopCountdown(context: Context) {
         runCatching { context.stopService(Intent(context, CourseCountdownService::class.java)) }
     }
-    internal fun activeCountdownState(context: Context, now: Long): LiveCourseState? {
+    private fun visibleState(context: Context, now: Long): LiveCourseState? {
         val data = data(context)
         if (!data.optBoolean("liveActivityEnabled") || !data.optBoolean("ready") || !notificationsAllowed(context) ||
             prefs(context).getString("liveDismissedDay", "") == dayKey(now)) return null
-        val state = CourseTimeline.resolve(now, CourseTimeline.lessons(data, now))
-        return when {
-            state.phase == LiveCoursePhase.IN_CLASS -> state
-            state.phase == LiveCoursePhase.WAITING && CourseTimeline.promote(state, now) -> state
-            else -> null
-        }
+        return CourseTimeline.resolve(now, CourseTimeline.lessons(data, now)).takeUnless { it.phase == LiveCoursePhase.NONE }
     }
+    internal fun activeCountdownState(context: Context, now: Long): LiveCourseState? =
+        visibleState(context, now)?.takeIf { CourseTimeline.promote(it, now) }
+
     /** A foreground notification can only be cancelled after the service detaches. */
     @Synchronized internal fun cleanupCountdown(context: Context) {
-        val now = System.currentTimeMillis()
-        val data = data(context)
-        if (!data.optBoolean("liveActivityEnabled") || !data.optBoolean("ready") || !notificationsAllowed(context) ||
-            prefs(context).getString("liveDismissedDay", "") == dayKey(now) ||
-            CourseTimeline.resolve(now, CourseTimeline.lessons(data, now)).phase == LiveCoursePhase.NONE) {
+        if (visibleState(context, System.currentTimeMillis()) == null) {
             runCatching { manager(context)?.cancel(ID) }
         }
-    }
-    private fun setShortText(builder: Notification.Builder, text: String) {
-        if (Build.VERSION.SDK_INT < 36) return
-        runCatching { builder.setShortCriticalText(text) }
     }
 }
 
@@ -238,6 +229,8 @@ internal data class FocusLiveActionSpec(
  */
 internal object FocusLiveActivity {
     internal const val CHANNEL = "focus_live_activity"
+    private val channel = LiveChannel(CHANNEL, "番茄专注实时活动", "显示番茄钟与长计时实时专注进度与倒计时",
+        R.drawable.ic_focus_live, Notification.CATEGORY_PROGRESS, 9905)
     internal const val ID = -1959
     const val ACTION_STOP = "com.pluvist.xachet.FOCUS_STOP"
     const val ACTION_SKIP = "com.pluvist.xachet.FOCUS_SKIP"
@@ -323,45 +316,9 @@ internal object FocusLiveActivity {
         )
     }
 
-    private fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < 26) return
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        runCatching {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "番茄专注实时活动", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "显示番茄钟与长计时实时专注进度与倒计时"
-                    setSound(null, null)
-                    enableVibration(false)
-                    setShowBadge(false)
-                },
-            )
-        }
-    }
-
     internal fun buildNotificationBuilder(context: Context, state: FocusUiState): Notification.Builder {
         val appContext = context.applicationContext
-        ensureChannel(appContext)
-        val open = PendingIntent.getActivity(
-            appContext,
-            9905,
-            Intent(appContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val pres = present(state)
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(appContext, CHANNEL) else Notification.Builder(appContext)
-        builder.setSmallIcon(R.drawable.ic_focus_live)
-            .setColor(0xffffffff.toInt())
-            .setContentIntent(open)
-            .setOnlyAlertOnce(true)
-            .setCategory(Notification.CATEGORY_PROGRESS)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setOngoing(pres.ongoing)
-            .setAutoCancel(!pres.ongoing)
-            .setShowWhen(false)
-            .setContentTitle(pres.title)
-            .setContentText(pres.content)
-            .setStyle(Notification.BigTextStyle().setBigContentTitle(pres.title).bigText(pres.content))
-            .setProgress(pres.progressMax, pres.progressCurrent, false)
+        val builder = channel.builder(appContext, present(state))
         actionsFor(state).forEach { spec ->
             val pending = PendingIntent.getBroadcast(
                 appContext,
@@ -372,10 +329,6 @@ internal object FocusLiveActivity {
             builder.addAction(
                 Notification.Action.Builder(null as android.graphics.drawable.Icon?, spec.label, pending).build(),
             )
-        }
-        if (Build.VERSION.SDK_INT >= 36) {
-            runCatching { builder.setShortCriticalText(pres.shortText) }
-            runCatching { builder.setRequestPromotedOngoing(pres.requestPromoted) }
         }
         return builder
     }

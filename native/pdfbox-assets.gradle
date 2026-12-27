@@ -1,0 +1,36 @@
+// Applied only when the Android 13/14 offline PDF reader is included.
+// Keep the matching PDFBox constructor rules in app/proguard-rules.pro. The packer
+// omits the AAR's broader consumer rules.
+//
+// Only the generated AAR is packaged. The input, Gradle cache and app sources stay intact.
+def pdfBoxSource = configurations.create('pdfBoxSource') {
+    canBeConsumed = false
+    transitive = false
+}
+dependencies.add(pdfBoxSource.name, 'com.tom-roush:pdfbox-android:2.0.27.0@aar')
+
+def javaSources = rootProject.file('tools/pdfbox')
+def androidClasspath = androidComponents.sdkComponents.bootClasspath
+def toolClasses = layout.buildDirectory.dir('pdfbox/tool')
+def packedAar = layout.buildDirectory.file('pdfbox/pdfbox-android-2.0.27.0-packed.aar')
+def compileTool = tasks.register('compilePdfBoxPacker', JavaCompile) {
+    source = files(new File(javaSources, 'PackPdfBox.java'), new File(javaSources, 'PDFBoxResourceLoader.java'))
+    classpath = files(androidClasspath)
+    options.release.set(17)
+    options.encoding = 'UTF-8'
+    destinationDirectory.set(toolClasses)
+}
+def packPdfBox = tasks.register('packPdfBox', JavaExec) {
+    classpath = files(compileTool.flatMap { it.destinationDirectory })
+    mainClass.set('com.tom_roush.pdfbox.android.PackPdfBox')
+    inputs.files(pdfBoxSource).withPathSensitivity(PathSensitivity.NONE)
+    outputs.file(packedAar)
+    argumentProviders.add({ [pdfBoxSource.singleFile.absolutePath, packedAar.get().asFile.absolutePath] }
+        as org.gradle.process.CommandLineArgumentProvider)
+}
+dependencies.add('implementation', files(packedAar).builtBy(packPdfBox))
+
+// A local AAR has no Maven metadata. Keep the three direct dependencies of 2.0.27.0.
+['bcprov', 'bcpkix', 'bcutil'].each { module ->
+    dependencies.add('implementation', "org.bouncycastle:${module}-jdk15to18:1.72")
+}

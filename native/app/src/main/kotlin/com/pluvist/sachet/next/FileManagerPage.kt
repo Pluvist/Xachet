@@ -52,7 +52,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 @Composable
 internal fun FileManagerPage(
@@ -200,13 +199,16 @@ internal fun FileManagerPage(
                                         subtitle = "${file.kind} · ${file.bytes} B",
                                         leading = { Icon(Icons.Rounded.Description, contentDescription = null) },
                                         onClick = {
+                                            if (loadingFiles) return@ExpressiveSegmentedActionRow
+                                            loadingFiles = true
                                             selected = file
+                                            body = ""
                                             confirmDelete = false
                                             error = null
                                             scope.launch {
-                                                loadingFiles = true
                                                 try {
-                                                    body = withContext(Dispatchers.IO) { File(file.path).readText() }
+                                                    val text = vm.repository.readManagedFile(file)
+                                                    if (selected == file) body = text
                                                 } catch (e: CancellationException) {
                                                     throw e
                                                 } catch (e: Exception) {
@@ -238,7 +240,7 @@ internal fun FileManagerPage(
                 OutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
-                    readOnly = activeFile.kind == "colors",
+                    readOnly = loadingFiles || activeFile.kind == "colors",
                     label = { Text("JSON 内容") },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     modifier = Modifier
@@ -298,7 +300,7 @@ internal fun FileManagerPage(
                 ) {
                     OutlinedButton(
                         onClick = { exporter.launch(activeFile.name) },
-                        enabled = !loadingFiles,
+                        enabled = !loadingFiles && body.isNotEmpty(),
                         shapes = ButtonDefaults.shapes(),
                         modifier = Modifier.weight(1f),
                     ) {

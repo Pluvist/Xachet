@@ -60,6 +60,14 @@ XACHET_SIGNING_PROPERTIES=/private/xachet-key.properties bash native/gradlew -p 
 
 ## CI 与验证范围
 
+### 体积和离线兼容性
+
+使用 `python native/tools/apk_footprint.py new.apk --baseline old.apk --check` 比较同构建类型的通用包。检查范围包括最低系统版本 API 33、四种 ABI、DEX 与原生库对齐、92 份离线 PDF 字符映射的名称和数量。工具兼容旧版独立映射和新版分块索引。保持 DEX 不压缩并对齐，避免 Android 安装时将其再解出一份。安装目录还包括 ART 生成的文件，需在同一系统版本、架构和编译模式下实测。
+
+通用包通过 `native/pdfbox-assets.gradle` 在本地构建 PDFBox AAR。打包工具校验原始依赖的 SHA-256，并使用运行时解码器逐字节核对所有 CMap。升级 PDFBox 时还需复核 `app/proguard-rules.pro` 中的反射构造函数。可变字体重建见 [Google Sans Flex](native/tools/GoogleSansFlex.md)。
+
+应用内部课表、自定义课程和查询缓存使用兼容旧 UTF-8 JSON 的压缩存储。小于等于 4 KiB 的文件保留原文。文件管理页读写和导出使用普通 JSON。调试时不要直接把私有目录下的同名文件当作明文解析。
+
 GitHub Actions 在手动触发或 main 的 Pull Request 时构建原生 debug APK、运行应用单元测试并上传测试产物，不读取发布密钥，不自动创建正式 Release。
 
 真实教务查询、系统权限、桌面组件及实时活动需分别验证，单元测试或编译不能代替真实账号与厂商系统验证。参考 [原生说明](native/README.md)、[教务实测](docs/native-academic-repair-2026-10-31.md) 及 [迁移计划](docs/meilox-migration-plan.md)。

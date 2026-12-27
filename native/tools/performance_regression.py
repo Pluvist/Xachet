@@ -75,7 +75,7 @@ try:
         adb('shell', 'wm', 'user-rotation', 'lock', 0)
         reset()
         root_page('profile')
-        for title,label in [('设置','settings'),('课表外观','appearance')]:
+        for title,label in [('设置','settings'),('导入与导出课表','files')]:
             point=find(title)
             tap(*point)
             time.sleep(1)

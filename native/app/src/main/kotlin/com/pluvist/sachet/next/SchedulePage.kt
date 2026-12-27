@@ -118,7 +118,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
@@ -321,7 +320,7 @@ internal fun SchedulePage(
     courses: List<Course>,
     semester: LocalDate,
     status: CourseStatus,
-    appearanceSnapshot: String,
+    savedZoom: Float,
     colors: Map<String, String>,
     uiScalePercent: Int = DEFAULT_UI_SCALE_PERCENT,
     isActive: Boolean = true,
@@ -347,18 +346,13 @@ internal fun SchedulePage(
     var showAddCustomSheet by rememberSaveable { mutableStateOf(false) }
     var openScrollTrigger by remember { mutableIntStateOf(0) }
 
-    val appearance = remember(appearanceSnapshot) {
-        runCatching { JSONObject(appearanceSnapshot) }.getOrElse { JSONObject() }
-    }
-    val storedCardHeight = appearance.optDouble("cardHeight", 60.0).toFloat().coerceIn(24f, 160f)
-    var cardHeight by remember(storedCardHeight) { mutableFloatStateOf(storedCardHeight) }
-    val scale = cardHeight / 60f
+    var scale by remember(savedZoom) { mutableFloatStateOf(savedZoom) }
 
     val weekIndex = remember(courses) { WeekCourseIndex(courses) }
     val baseBodyStyle = XachetTypeTokens.ScheduleGridText
     val scaleTypography = remember(uiScalePercent) { resolveScheduleScaleTypography(uiScalePercent) }
-    val cardStyle = remember(appearanceSnapshot, baseBodyStyle, scaleTypography) {
-        WeekCardStyle(appearance, baseBodyStyle, scaleTypography)
+    val cardStyle = remember(baseBodyStyle, scaleTypography) {
+        WeekCardStyle(baseBodyStyle, scaleTypography)
     }
     val cardColors = remember(courses, colors) { resolveWeekColors(courses, colors) }
     val draftBarFallback = MaterialTheme.colorScheme.primaryContainer
@@ -392,17 +386,14 @@ internal fun SchedulePage(
     val monthStart = remember(semester) { YearMonth.from(semester) }
     val pullState = rememberPullToRefreshState()
     val pinchScaleModifier = if (mode == 0) {
-        Modifier.pointerInput(storedCardHeight) {
+        Modifier.pointerInput(savedZoom) {
             awaitEachGesture {
                 do {
                     val event = awaitPointerEvent()
                     if (event.changes.count { it.pressed } >= 2) {
                         val zoom = event.calculateZoom()
-                        if (zoom != 1f) {
-                            val next = (cardHeight * zoom).coerceIn(28f, 140f)
-                            if (next != cardHeight) {
-                                cardHeight = next
-                            }
+                        if (zoom.isFinite() && zoom != 1f) {
+                            scale = (scale * zoom).coerceIn(28f / 60f, 140f / 60f)
                             event.changes.forEach { it.consume() }
                         }
                     }
@@ -413,11 +404,10 @@ internal fun SchedulePage(
         Modifier
     }
 
-    // Commit scaled card height smoothly after user pauses pinch adjustment
-    LaunchedEffect(cardHeight) {
-        if (cardHeight != storedCardHeight) {
+    LaunchedEffect(scale, savedZoom) {
+        if (scale != savedZoom) {
             kotlinx.coroutines.delay(450L)
-            onScaleCommit(cardHeight)
+            onScaleCommit(scale)
         }
     }
 
@@ -1201,57 +1191,23 @@ private fun WeekGrid(
 }
 
 @Immutable
-private class WeekCardStyle(
-    appearance: JSONObject,
-    defaults: TextStyle,
-    scaleTypography: ScheduleScaleTypography,
-) {
-    private val titleScaleFactor = if (appearance.has("TitleFontSize")) {
-        (appearance.optDouble("TitleFontSize", 14.0).toFloat() / 14f).coerceIn(0.75f, 1.6f)
-    } else {
-        1f
-    }
-    private val placeScaleFactor = if (appearance.has("PlaceFontSize")) {
-        (appearance.optDouble("PlaceFontSize", 11.0).toFloat() / 11f).coerceIn(0.75f, 1.6f)
-    } else {
-        1f
-    }
-    val title = defaults.merge(
-        courseTextStyle(
-            appearance = appearance,
-            prefix = "Title",
-            fontSizeSp = scaleTypography.titleFontSizeSp * titleScaleFactor,
-            defaultWeight = 6,
-            lineHeightFactor = scaleTypography.lineHeightFactor,
-        ),
+private class WeekCardStyle(defaults: TextStyle, typography: ScheduleScaleTypography) {
+    private fun TextStyle.label(size: Float, weight: FontWeight, lineHeightFactor: Float) = copy(
+        fontSize = size.sp,
+        lineHeight = (size * lineHeightFactor).sp,
+        letterSpacing = 0.sp,
+        color = Color.White,
+        fontWeight = weight,
     )
-    val place = defaults.merge(
-        courseTextStyle(
-            appearance = appearance,
-            prefix = "Place",
-            fontSizeSp = scaleTypography.placeFontSizeSp * placeScaleFactor,
-            defaultWeight = 5,
-            lineHeightFactor = scaleTypography.lineHeightFactor,
-        ),
-    )
-    val titleLines = if (appearance.has("TitleMaxLines") && appearance.optInt("TitleMaxLines", 3) !in setOf(3, 5)) {
-        appearance.optInt("TitleMaxLines", scaleTypography.titleMaxLines).coerceIn(1, 30)
-    } else {
-        scaleTypography.titleMaxLines
-    }
-    val placeLines = if (appearance.has("PlaceMaxLines") && appearance.optInt("PlaceMaxLines", 5) !in setOf(4, 5)) {
-        appearance.optInt("PlaceMaxLines", scaleTypography.placeMaxLines).coerceIn(1, 30)
-    } else {
-        scaleTypography.placeMaxLines
-    }
-    val cardHorizontalPadding = scaleTypography.cardHorizontalPaddingDp.dp
-    val cardVerticalPadding = scaleTypography.cardVerticalPaddingDp.dp
-    val margin = if (appearance.has("cardMargin") && appearance.optDouble("cardMargin", 2.0) != 2.0) {
-        appearance.optDouble("cardMargin", 2.0).toFloat().coerceIn(0f, 10f).dp
-    } else {
-        scaleTypography.cardMarginDp.dp
-    }
-    val radiusDp = appearance.optDouble("cardBorderRadius", 6.0).toFloat().coerceIn(0f, 100f)
+
+    val title = defaults.label(typography.titleFontSizeSp, FontWeight.SemiBold, typography.lineHeightFactor)
+    val place = defaults.label(typography.placeFontSizeSp, FontWeight.Medium, typography.lineHeightFactor)
+    val titleLines = typography.titleMaxLines
+    val placeLines = typography.placeMaxLines
+    val cardHorizontalPadding = typography.cardHorizontalPaddingDp.dp
+    val cardVerticalPadding = typography.cardVerticalPaddingDp.dp
+    val margin = typography.cardMarginDp.dp
+    val radiusDp = 6f
     val shape: Shape = RoundedCornerShape(radiusDp.dp)
 }
 
@@ -1274,23 +1230,6 @@ private fun resolveWeekColors(courses: List<Course>, overrides: Map<String, Stri
         }
     }
     return result
-}
-
-private fun courseTextStyle(
-    appearance: JSONObject,
-    prefix: String,
-    fontSizeSp: Float,
-    defaultWeight: Int,
-    lineHeightFactor: Float,
-): TextStyle {
-    val color = parseHexColor(appearance.optString("${prefix}TextColor", "#FFFFFFFF"), Color.White)
-    return TextStyle(
-        fontSize = fontSizeSp.sp,
-        lineHeight = (fontSizeSp * lineHeightFactor).sp,
-        letterSpacing = 0.sp,
-        color = color,
-        fontWeight = FontWeight(appearance.optInt("${prefix}FontWeight", defaultWeight).coerceIn(1, 9) * 100),
-    )
 }
 
 private class WeekHeaderPaints(

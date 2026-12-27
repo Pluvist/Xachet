@@ -12,25 +12,110 @@ import org.junit.rules.TemporaryFolder
 
 class StorageMaintenanceTest {
     @get:Rule val temp = TemporaryFolder()
+    private val now = 1_800_000_000_000L
+    private val day = 86_400_000L
+
+    private fun create(dir: File, name: String, age: Int = 40) = File(dir, name).apply {
+        writeText("test")
+        check(setLastModified(now - age * day))
+    }
 
     @Test fun pruneOnlyKnownExpiredOutputs() {
-        val now = System.currentTimeMillis()
-        val day = 86_400_000L
         val cache = temp.newFolder("cache")
         val files = temp.newFolder("files")
         val queries = File(files, "native-query-cache/0123456789abcdefabcdef00").also { it.mkdirs() }
-        fun create(dir: File, name: String, age: Int = 40) = File(dir, name).apply {
-            writeText("test")
-            check(setLastModified(now - age * day))
-        }
         val remove = listOf(create(cache, "sachet-transcript.pdf.new"), create(cache, "score_1234_5678.pdf"),
-            create(queries, "grades.json.new"), create(queries, "classrooms.json", 2), create(queries, "textbooks.json"))
+            create(cache, "sachet-transcript-550e8400-e29b-41d4-a716-446655440000.pdf.bak"),
+            create(queries, "grades.json.new"))
         val keep = listOf(create(cache, "sachet-transcript.pdf", 0), create(cache, "user.pdf"),
+            create(cache, "sachet-transcript-${"a".repeat(36)}.pdf"), create(cache, "score_1234_5678.pdf.bak"),
+            create(queries, "exams.json.new", 0), create(queries, "unknown.json.new"),
+            create(queries, "classrooms.json", 2), create(queries, "textbooks.json"),
             create(queries, "grades.json"), create(queries, "exams.json"), create(queries, "exams.json.bak"),
             create(files, "native-custom-courses.json"), create(files, "native-schedule.json"), create(files, "classrooms.json"))
         StorageMaintenance.prune(cache, files, now)
-        assertTrue(keep.all { it.readText() == "test" })
-        assertTrue(remove.none { it.exists() })
+        keep.forEach { assertEquals(it.path, "test", it.readText()) }
+        remove.forEach { assertFalse(it.path, it.exists()) }
+    }
+
+    @Test fun pruneOnlyStaleLegacyPickerCopies() {
+        val cache = temp.newFolder("cache")
+        val files = temp.newFolder("files")
+        val picker = temp.newFolder("cache", "file_picker")
+        val expired = File(picker, "${now - 2 * day}").also { it.mkdir() }
+        create(expired, "课表.json")
+        val mixed = File(picker, "${now - 3 * day}").also { it.mkdir() }
+        val stale = create(mixed, "成绩.json")
+        val keep = listOf(
+            create(mixed, "成绩.pdf"), create(mixed, "recent.json", 0),
+            create(File(mixed, "nested").also { it.mkdir() }, "课表.json"),
+            create(File(picker, "$now").also { it.mkdir() }, "课表.json"),
+            create(File(picker, "0${now - 2 * day}").also { it.mkdir() }, "课表.json"),
+            create(File(picker, "manual").also { it.mkdir() }, "课表.json"),
+            create(picker, "课表.json"), create(cache, "课表.json"),
+            create(temp.newFolder("files", "class_schedule"), "课表.json"),
+            create(temp.newFolder("files", "cached_data_zf"), "成绩.json"),
+        )
+        repeat(2) { StorageMaintenance.prune(cache, files, now) }
+        assertFalse(expired.exists())
+        assertFalse(stale.exists())
+        keep.forEach { assertEquals(it.path, "test", it.readText()) }
+    }
+
+    @Test fun expiryRequiresAFullDayForBothPickerTimestampAndLastWrite() {
+        val cache = temp.newFolder("cache")
+        val files = temp.newFolder("files")
+        val cutoff = now - day
+        val picker = temp.newFolder("cache", "file_picker", cutoff.toString())
+        val newer = temp.newFolder("cache", "file_picker", (cutoff + 1).toString())
+        val expired = listOf(create(cache, "sachet-transcript.pdf", 1), create(picker, "old.json", 1))
+        val almost = create(picker, "recent.json").apply { check(setLastModified(cutoff + 1)) }
+        val justPicked = create(newer, "copy.json")
+        val unknown = create(cache, "fixture-transcript.pdf").apply { check(setLastModified(0L)) }
+        val reset = create(cache, "sachet-transcript.pdf.bak").apply { check(setLastModified(1000L)) }
+        val future = create(cache, "sachet-transcript.pdf.new", -1)
+        StorageMaintenance.prune(cache, files, now - 1)
+        assertTrue(expired.all { it.isFile })
+        StorageMaintenance.prune(cache, files, now)
+        assertTrue(expired.none { it.exists() })
+        assertTrue(almost.isFile && justPicked.isFile)
+        StorageMaintenance.prune(cache, files, now + 1)
+        assertFalse(almost.exists() || justPicked.exists())
+        assertTrue(unknown.isFile && reset.isFile && future.isFile)
+    }
+
+    @Test fun invalidClockCannotExpireRecentFiles() {
+        val cache = temp.newFolder("cache")
+        val files = temp.newFolder("files")
+        val fresh = create(cache, "sachet-transcript.pdf", 0)
+        for (clock in listOf(0L, now - day, Long.MIN_VALUE, Long.MAX_VALUE)) {
+            StorageMaintenance.prune(cache, files, clock)
+            assertTrue("clock=$clock", fresh.isFile)
+        }
+    }
+
+    @Test fun preserveOfflineSnapshotsAndIgnoreLookalikePaths() {
+        val cache = temp.newFolder("cache")
+        val files = temp.newFolder("files")
+        val owner = temp.newFolder("files", "native-query-cache", "0123456789abcdefabcdef00")
+        val other = temp.newFolder("files", "native-query-cache", "manual")
+        val backup = """{"parameters":{"xnm":"2026"},"rows":[{"kcmc":"物理"}]}"""
+        val snapshot = LocalJsonCodec.encodeQuery(
+            """{"parameters":{},"rows":[],"schedule":$backup,"note":"${"A".repeat(8192)}"}"""
+        )
+        val keep = listOf(
+            File(owner, "exams.json"), File(owner, "exams.json.bak"), File(owner, "textbooks.json"),
+            File(owner, "classrooms.json"), File(other, "grades.json.new"), File(files, "grades.json.new"),
+            File(temp.newFolder("files", "Downloads"), "sachet-transcript.pdf"),
+        )
+        keep.forEach {
+            it.writeBytes(snapshot)
+            check(it.setLastModified(now - 365 * day))
+        }
+        StorageMaintenance.prune(cache, files, now)
+        keep.forEach { assertArrayEquals(it.path, snapshot, it.readBytes()) }
+        val restored = LocalJsonCodec.parse(File(owner, "exams.json").readBytes())
+        assertEquals(JSONObject(backup).toString(), restored?.optJSONObject("schedule").toString())
     }
 
     @Test fun widgetWindowMatchesFullTermIncludingBreaksAndLateClasses() {

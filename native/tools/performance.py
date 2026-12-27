@@ -249,7 +249,7 @@ try:
         point = find('绩点排名')
         measure('home_fast_controls', lambda: opens(point, 6))
         measure('home_scroll', lambda: motions([up, down]*10))
-        for key, title in [('appearance', '课表外观'), ('settings', '设置'), ('files', '导入与导出课表')]:
+        for key, title in [('settings', '设置'), ('files', '导入与导出课表')]:
             root_page('profile')
             point = find(title)
             measure(key+'_fast_controls', lambda: opens(point, 6))
@@ -264,7 +264,7 @@ try:
     else:
         groups = [('home', [('cultivation', '培养方案'), ('textbooks', '教材预订'), ('exams', '考试时间'),
                             ('grades', '成绩查询'), ('gpa', '绩点排名'), ('transcript', '成绩单'), ('classrooms', '空闲教室')]),
-                  ('profile', [('login', '登录教务账号'), ('appearance', '课表外观'), ('settings', '设置'),
+                  ('profile', [('login', '登录教务账号'), ('settings', '设置'),
                                ('permissions', '后台运行与通知权限'), ('files', '导入与导出课表'),
                                ('file_manager', '数据文件'), ('about', 'Xachet')])]
         for page, targets in groups:

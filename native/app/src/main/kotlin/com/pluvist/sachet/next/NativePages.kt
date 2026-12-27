@@ -573,20 +573,18 @@ internal fun ProfilePage(
             item(key = "profile_primary") {
                 val primaryItems = remember {
                     listOf(
-                        Triple("permissions", "后台运行与通知权限", null),
-                        Triple("settings", "设置", null),
-                        Triple("appearance", "课表外观", null),
-                        Triple("files", "导入与导出课表", null),
-                        Triple("fileManager", "数据文件", null),
+                        "permissions" to "后台运行与通知权限",
+                        "settings" to "设置",
+                        "files" to "导入与导出课表",
+                        "fileManager" to "数据文件",
                     )
                 }
                 ExpressiveSegmentedGroup {
-                    primaryItems.forEachIndexed { index, (route, title, sub) ->
+                    primaryItems.forEachIndexed { index, (route, title) ->
                         ExpressiveSegmentedActionRow(
                             index = index,
                             count = primaryItems.size,
                             title = title,
-                            subtitle = sub,
                             leading = { AppIconBadge(route, size = 36.dp, iconSize = 18.dp) },
                             onClick = { navigate(route) },
                         )

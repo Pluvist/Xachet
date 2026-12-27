@@ -1,8 +1,11 @@
 package com.pluvist.sachet.next
 
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.TimeZone
 
 class CourseTimelineTest {
@@ -15,6 +18,163 @@ class CourseTimelineTest {
     private val afternoon get() = LiveLesson("物理", "第一教学楼102", t("14:00"), t("14:45"))
     private val lessons get() = listOf(afternoon, second, first)
     private fun state(time: String, source: List<LiveLesson> = lessons) = CourseTimeline.resolve(t(time), source, zone)
+
+    private fun legacyRows(courses: List<Course>) = JSONArray().apply {
+        for (course in courses) put(JSONObject()
+            .put("title", course.title).put("place", course.place).put("group", course.id)
+            .put("day", course.weekday).put("weeks", JSONArray(course.weeks.sorted()))
+            .put("first", course.first).put("last", course.last).put("staggered", course.staggered))
+    }
+
+    @Test fun compactAndLegacySnapshotsPreserveSparseWeeksAndStaggeredSections() {
+        val start = LocalDate.of(2026, 10, 14) // Wednesday
+        val courses = listOf(
+            Course("a", "数学", "逸夫楼201", "", 5, 1, 2, setOf(60, 1)),
+            Course("b", "物理", "", "", 1, 11, 11, setOf(1, 2, 60)),
+        )
+        val full = CourseClock.remainingTerm(courses, start, start, zone.toZoneId())
+        for (rows in listOf(legacyRows(courses), CourseTimeline.recurring(courses))) {
+            val data = JSONObject(JSONObject().put("semester", start.toString()).put("recurring", rows).toString())
+            for (offset in listOf(-10L, 0L, 2L, 3L, 5L, 7L, 12L, 13L, 415L, 418L, 420L, 448L)) {
+                val day = start.plusDays(offset)
+                val now = day.atStartOfDay(zone.toZoneId()).toInstant().toEpochMilli()
+                val next = full.map { it.start.atZone(zone.toZoneId()).toLocalDate() }.firstOrNull { it > day }
+                val expected = full.filter { it.start.atZone(zone.toZoneId()).toLocalDate() in listOf(day, next) }
+                    .map { LiveLesson(it.course.title, it.course.place.ifBlank { "地点待确认" },
+                        it.start.toEpochMilli(), it.end.toEpochMilli(), it.section, it.course.id) }
+                assertEquals("offset $offset", expected, CourseTimeline.lessons(data, now, zone.toZoneId()))
+            }
+        }
+    }
+
+    @Test fun compactSnapshotIsStableAndSmallerThanKeyedRows() {
+        val courses = (1..20).map { Course("course-$it", "课程$it", "第一教学楼101", "", 1, 1, 2, (1..16).toSet()) }
+        val encoded = CourseTimeline.recurring(courses).toString()
+        assertEquals(encoded, CourseTimeline.recurring(courses.map { it.copy(weeks = (16 downTo 1).toSet()) }).toString())
+        val before = legacyRows(courses).toString().toByteArray().size
+        val after = encoded.toByteArray().size
+        println("recurring bytes $before -> $after")
+        assertTrue(after < before / 2)
+    }
+
+    @Test fun invalidWeeksCannotWrapIntoValidCoursesOrMaskFutureRows() {
+        val courses = listOf(
+            Course("bad", "无效", "", "", 5, 1, 2, setOf(-63, 0, 61, 65)),
+            Course("valid", "数学", "逸夫楼201", "", 5, 1, 1, setOf(1)),
+        )
+        val rows = CourseTimeline.recurring(courses)
+            .put(JSONArray().put("坏数据").put("").put("bad").put(5).put(1).put(2).put(-1L))
+            .put(JSONArray().put("字段不全"))
+            .put(JSONObject().put("day", 5))
+        val data = JSONObject().put("semester", "2026-10-14").put("recurring", rows)
+        assertEquals(listOf(first.copy(section = 1, group = "valid")),
+            CourseTimeline.lessons(data, t("08:10"), zone.toZoneId()))
+    }
+
+    @Test fun widgetBoundariesExcludeNotificationOnlyReminders() {
+        fun boundary(time: String) = CourseTimeline.nextBoundary(t(time), state(time))
+        assertEquals(t("08:10"), boundary("07:00"))
+        assertEquals(t("08:55"), boundary("08:10"))
+        assertEquals(t("09:05"), boundary("08:55"))
+        assertEquals(at("2026-10-17 00:00"), boundary("14:45"))
+    }
+
+    @Test fun emptyOrCorruptSnapshotsCannotResurrectCoursesOrScheduleNotifications() {
+        val flat = JSONArray().put(JSONObject().put("title", "旧课").put("start", first.start).put("end", first.end))
+        val rows = CourseTimeline.recurring(listOf(Course("a", "数学", "", "", 5, 1, 1, setOf(1))))
+        val now = t("08:15")
+        for (data in listOf(
+            JSONObject(), JSONObject().put("lessons", JSONArray()),
+            JSONObject().put("semester", "2026-10-14").put("recurring", CourseTimeline.recurring(emptyList())).put("lessons", flat),
+            JSONObject().put("semester", "not-a-date").put("recurring", rows),
+            JSONObject().put("semester", LocalDate.MAX.toString()).put("recurring", rows),
+        )) {
+            val lessons = CourseTimeline.lessons(data, now, zone.toZoneId())
+            val state = CourseTimeline.resolve(now, lessons, zone)
+            assertTrue(lessons.isEmpty())
+            assertEquals(LiveCoursePhase.NONE, state.phase)
+            assertFalse(CourseTimeline.promote(state, now))
+            assertNull(CourseTimeline.nextWake(now, lessons, state, zone = zone))
+        }
+    }
+
+    @Test fun nullOrNonTextFieldsDoNotCreatePhantomLessonsInAnyFormat() {
+        fun flat(title: Any) = JSONObject().put("title", title).put("place", JSONObject.NULL)
+            .put("group", JSONObject.NULL).put("start", t("08:00")).put("end", t("08:45")).put("section", 1)
+        fun keyed(title: Any) = JSONObject().put("title", title).put("place", JSONObject.NULL)
+            .put("group", JSONObject.NULL).put("day", 5).put("weeks", JSONArray().put(1)).put("first", 1).put("last", 1)
+        fun compact(title: Any, weeks: Any = 1) = JSONArray().put(title).put(JSONObject.NULL).put(JSONObject.NULL)
+            .put(5).put(1).put(1).put(weeks)
+        val flatRows = JSONArray().put(flat(42)).put(flat(JSONObject.NULL)).put(flat("数学"))
+        val keyedRows = JSONArray().put(keyed(false)).put(keyed(JSONObject.NULL)).put(keyed("数学"))
+        val compactRows = JSONArray().put(compact(JSONObject.NULL)).put(compact(42)).put(compact("数学"))
+            .put(compact("错误周次", 1.5)).put(compact("错误周次", "1"))
+        val expected = LiveLesson("数学", "地点待确认", t("08:00"), t("08:45"), section = 1)
+        for (data in listOf(
+            JSONObject().put("lessons", flatRows),
+            JSONObject().put("semester", "2026-10-14").put("recurring", keyedRows),
+            JSONObject().put("semester", "2026-10-14").put("recurring", compactRows),
+        )) {
+            assertEquals(listOf(expected), CourseTimeline.lessons(JSONObject(data.toString()), t("08:10"), zone.toZoneId()))
+        }
+    }
+
+    @Test fun everyDayOfSixtyWeeksMatchesFullScheduleAndNextTeachingMidnightAcrossDst() {
+        val tz = TimeZone.getTimeZone("America/New_York")
+        val id = tz.toZoneId()
+        val start = LocalDate.of(2026, 2, 25)
+        val courses = listOf(
+            Course("sun", "实验", "逸夫楼", "", 7, 1, 2, (1..60).toSet()),
+            Course("mon", "周一", "一教", "", 1, 3, 3, (1..60 step 2).toSet()),
+            Course("wed", "周三", "二教", "", 3, 11, 11, setOf(1, 32, 53, 54, 60)),
+            Course("tue", "周二", "三教", "", 2, 7, 8, setOf(2, 59, 60)),
+        )
+        val full = CourseClock.remainingTerm(courses, start, start, id).groupBy { it.start.atZone(id).toLocalDate() }
+            .mapValues { (_, sections) -> sections.map {
+                LiveLesson(it.course.title, it.course.place, it.start.toEpochMilli(), it.end.toEpochMilli(), it.section, it.course.id)
+            } }
+        for (rows in listOf(legacyRows(courses), CourseTimeline.recurring(courses))) {
+            val snapshot = JSONObject(JSONObject().put("semester", start.toString()).put("recurring", rows).toString())
+            for (offset in -1L..420L) {
+                val day = start.plusDays(offset)
+                val now = day.atStartOfDay(id).toInstant().toEpochMilli()
+                val nextDay = full.keys.firstOrNull { it > day }
+                val lessons = CourseTimeline.lessons(snapshot, now, id)
+                val state = CourseTimeline.resolve(now, lessons, tz)
+                assertEquals(day.toString(), full[day].orEmpty() + full[nextDay].orEmpty(), lessons)
+                assertEquals(day.toString(), full[day].orEmpty(), state.today)
+                assertEquals(day.plusDays(1).atStartOfDay(id).toInstant().toEpochMilli(), state.tomorrow)
+                assertEquals(day.toString(), nextDay?.atStartOfDay(id)?.toInstant()?.toEpochMilli(),
+                    CourseTimeline.nextWake(now, lessons, state, dismissed = true, zone = tz))
+            }
+        }
+    }
+
+    @Test fun refreshAfterUpgradeDoesNotChangePromotionCountdownOrCompletion() {
+        val courses = listOf(Course("math", "数学", "逸夫楼201", "", 5, 1, 2, setOf(1, 3)))
+        val flat = JSONArray()
+        for (lesson in listOf(second, first)) flat.put(JSONObject()
+            .put("title", lesson.title).put("place", lesson.place).put("group", "math")
+            .put("start", lesson.start).put("end", lesson.end))
+        flat.put(JSONObject().put("title", "数学").put("start", at("2026-10-30 08:10")).put("end", at("2026-10-30 08:55")))
+        for (snapshot in listOf(
+            JSONObject().put("lessons", flat),
+            JSONObject().put("semester", "2026-10-12").put("recurring", legacyRows(courses)),
+            JSONObject().put("semester", "2026-10-12").put("recurring", CourseTimeline.recurring(courses)),
+        )) {
+            for (time in listOf("07:39", "07:40", "08:05", "08:10", "08:55", "09:05", "09:50")) {
+                val now = t(time)
+                val lessons = CourseTimeline.lessons(snapshot, now, zone.toZoneId())
+                val actual = CourseTimeline.resolve(now, lessons, zone)
+                val expected = state(time, listOf(first, second))
+                assertEquals(expected.phase, actual.phase)
+                assertEquals(CourseTimeline.present(expected, now), CourseTimeline.present(actual, now))
+                assertEquals(CourseTimeline.nextWake(now, expected.today, expected, zone = zone),
+                    CourseTimeline.nextWake(now, lessons, actual, zone = zone))
+                assertEquals(at("2026-10-30 00:00"), CourseTimeline.nextWake(now, lessons, actual, dismissed = true, zone = zone))
+            }
+        }
+    }
 
     @Test fun lessonParserPreservesSectionAndSkipsCorruptRows() {
         val lessons = org.json.JSONArray()
