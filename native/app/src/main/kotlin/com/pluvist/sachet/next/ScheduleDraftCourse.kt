@@ -70,6 +70,8 @@ import androidx.compose.ui.util.lerp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private const val DRAFT_HOLD_MILLIS = 550L
+
 internal data class ScheduleDraftSlot(val week: Int, val weekday: Int, val first: Int, val last: Int)
 
 internal object ScheduleDraftSections {
@@ -169,7 +171,7 @@ internal fun Modifier.scheduleDraftGesture(
                 val weekday = if (direction == LayoutDirection.Rtl) 7 - column else column + 1
 
                 // Leave taps, pans, pager swipes and pinches to the normal schedule until the hold wins.
-                val cancelled = withTimeoutOrNull(700L) {
+                val cancelled = withTimeoutOrNull(DRAFT_HOLD_MILLIS) {
                     do {
                         val event = awaitPointerEvent(PointerEventPass.Final)
                         val change = event.changes.firstOrNull { it.id == down.id }

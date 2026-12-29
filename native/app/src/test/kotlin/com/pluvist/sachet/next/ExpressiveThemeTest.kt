@@ -246,6 +246,48 @@ class ExpressiveThemeTest {
     }
 
     @Test
+    fun addCourseReversesIntoSameButtonWithoutReusingSavedDraft() {
+        val clock = object : MonotonicFrameClock {
+            private var time = 0L
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                time += 16_000_000L
+                return onFrame(time)
+            }
+        }
+        runBlocking(clock) {
+            val hero = HeroTransitionController()
+            val button = Rect(316f, 32f, 364f, 80f)
+            val source = HeroSourceRegistration({ button }, Color.White, 24f)
+            hero.registerSource(ADD_COURSE_SOURCE, source)
+            val first = DetailRoute.AddCourse(week = 7, draftId = 1)
+            hero.openHero(ADD_COURSE_SOURCE, first, this)
+            val session = hero.foregroundSession!!
+            assertEquals(OverlayTransitionMode.CenterHero, session.transitionMode)
+            assertEquals(button, session.activeBounds)
+            session.job!!.join()
+            assertTrue(source.isSourceHidden)
+            assertEquals(1f, session.progress.value, 0.001f)
+
+            hero.closeForeground(this)
+            assertTrue(session.isClosing)
+            session.progress.snapTo(0.46f)
+            val next = DetailRoute.AddCourse(week = 7, draftId = 2)
+            hero.openHero(ADD_COURSE_SOURCE, next, this)
+            assertSame(session, hero.sessions.single())
+            assertEquals(0.46f, session.progress.value, 0.001f)
+            assertFalse(session.isClosing)
+            assertNotEquals(first.routeKey, session.stack.single().routeKey)
+            assertEquals(next, session.stack.single())
+            session.job!!.join()
+
+            hero.closeForeground(this)
+            session.job!!.join()
+            assertFalse(source.isSourceHidden)
+            assertTrue(hero.sessions.isEmpty())
+        }
+    }
+
+    @Test
     fun heroControllerSupportsParallelAndInterruptibleSessions() = runBlocking {
         val frameClock = object : MonotonicFrameClock {
             private var frameTime = 0L

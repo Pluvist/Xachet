@@ -198,6 +198,12 @@ internal sealed interface DetailRoute {
         override val routeKey: String = "status"
     }
 
+    // A new tap can reverse the outgoing animation, but must not reuse a saved course's form.
+    @Immutable
+    data class AddCourse(val week: Int, val draftId: Long = System.nanoTime()) : DetailRoute {
+        override val routeKey: String = "add-course:$week:$draftId"
+    }
+
     @Immutable
     data class CourseDay(val date: LocalDate) : DetailRoute {
         override val routeKey: String = "day:$date"
@@ -278,6 +284,7 @@ private val DetailStackSaver: Saver<List<DetailRoute>, ArrayList<String>> = Save
             stack.forEach { route ->
                 val encoded = when (route) {
                     DetailRoute.CourseStatus -> "status"
+                    is DetailRoute.AddCourse -> route.routeKey
                     is DetailRoute.CourseDay -> "day|${route.date}"
                     is DetailRoute.CourseLesson -> JSONObject().apply {
                         put("t", "lesson")
@@ -318,6 +325,10 @@ private val DetailStackSaver: Saver<List<DetailRoute>, ArrayList<String>> = Save
         list.mapNotNull { encoded ->
             when {
                 encoded == "status" -> DetailRoute.CourseStatus
+                encoded.startsWith("add-course:") -> runCatching {
+                    val (_, week, draftId) = encoded.split(':')
+                    DetailRoute.AddCourse(week.toInt(), draftId.toLong())
+                }.getOrNull()
                 encoded.startsWith("day|") -> runCatching {
                     DetailRoute.CourseDay(LocalDate.parse(encoded.removePrefix("day|")))
                 }.getOrNull()
@@ -1292,7 +1303,7 @@ private fun PrimaryTabScreen(
             onRoutineChange = { course, routine -> vm.setRoutine(course, routine) },
             onScaleCommit = vm::setScheduleZoom,
             onRefresh = { vm.refresh(fromClick = true) },
-            onAddCustomCourse = { course, complete -> vm.saveCustomCourse(course, complete) },
+            onOpenAddCourse = { week, heroKey -> onOpenHero(heroKey, DetailRoute.AddCourse(week)) },
             syncNotice = data.scheduleNotice,
             syncNoticeIsError = data.scheduleNoticeIsError,
             onDismissSyncNotice = vm::dismissScheduleNotice,
@@ -1342,6 +1353,14 @@ private fun DetailRouteHost(
         color = MaterialTheme.colorScheme.surface,
     ) {
         when (route) {
+            is DetailRoute.AddCourse -> androidx.compose.runtime.key(route.draftId) {
+                AddCustomCoursePage(
+                    courses = rememberTimetable(data.courses, vm),
+                    initialWeek = route.week,
+                    onBack = onBack,
+                    onSave = { course, complete -> vm.saveCustomCourse(course, complete) },
+                )
+            }
             DetailRoute.CourseStatus,
             is DetailRoute.CourseDay,
             is DetailRoute.CourseLesson -> CourseDetailPageHost(

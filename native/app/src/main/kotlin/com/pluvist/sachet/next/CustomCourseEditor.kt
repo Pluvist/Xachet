@@ -5,70 +5,162 @@
 
 package com.pluvist.sachet.next
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberRangeSliderState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import java.time.LocalDate
 import java.util.UUID
 import kotlin.math.roundToInt
 
+private val FormInset = 16.dp
+private val LocationGap = 12.dp
+
+// Reserve the trailing icon slot and OutlinedTextField insets. Fall back to two full rows when
+// a long building name or a larger font would push the room label out of view.
+internal fun courseRoomWidth(editorWidth: Dp, buildingText: Dp, roomLabel: Dp): Dp? {
+    // Account for padding both outside and inside the section card.
+    val available = editorWidth - FormInset * 4 - LocationGap
+    val minimumBuilding = maxOf(138.dp, buildingText + 64.dp)
+    val minimumRoom = maxOf(112.dp, roomLabel + 32.dp)
+    if (available < minimumBuilding + minimumRoom) return null
+    return (available * 0.4f).coerceIn(minimumRoom, available - minimumBuilding)
+}
+
+// Leave space for the focused input even in landscape or with a tall keyboard.
+internal fun courseEditorScrollsAsPage(availableHeight: Dp, fontScale: Float): Boolean =
+    availableHeight < 360.dp * fontScale.coerceAtLeast(1f)
+
 private const val CustomPlaceOption = "自定义地点"
 private val CourseRoutines = listOf("auto", "normal", "staggered")
-private val FullRoutineLabels = listOf("自动识别作息", "普通作息", "错峰作息")
+private val FullRoutineLabels = listOf("自动识别", "普通作息", "错峰作息")
 private val CompactRoutineLabels = listOf("自动", "普通", "错峰")
 
+// The schedule's hero host owns motion, backdrop, and predictive back for this page.
 @Composable
-internal fun CustomCourseEditorSheet(
+internal fun AddCustomCoursePage(
+    courses: List<Course>,
+    initialWeek: Int,
+    onBack: () -> Unit,
+    onSave: (Course, (String?) -> Unit) -> Unit,
+) {
+    var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = saving) {}
+    Box(
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        CustomCourseForm(
+            modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+            courses = courses,
+            initialWeek = initialWeek,
+            initialCourse = null,
+            busy = saving,
+            saveError = saveError,
+            onCancel = onBack,
+            onConfirm = { course ->
+                if (!saving) {
+                    saving = true
+                    saveError = null
+                    onSave(course) { error ->
+                        saving = false
+                        saveError = error
+                        if (error == null) onBack()
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun CustomCourseEditorDialog(
     courses: List<Course>,
     initialWeek: Int,
     initialCourse: Course?,
@@ -76,51 +168,105 @@ internal fun CustomCourseEditorSheet(
     onDelete: (() -> Unit)? = null,
     onConfirm: (Course, (String?) -> Unit) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val focus = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
     var saving by remember { mutableStateOf(false) }
-    var closing by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
-    val sheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-        confirmValueChange = { it != SheetValue.Hidden || !saving || closing },
-    )
-    val close: (() -> Unit) -> Unit = { afterClose ->
-        closing = true
-        focus.clearFocus(force = true)
-        keyboard?.hide()
-        scope.launch {
-            sheetState.hide()
-            if (!sheetState.isVisible) afterClose()
+    var afterClose by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val busy = saving || afterClose != null
+
+    Dialog(
+        onDismissRequest = { if (!busy) afterClose = onDismiss },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = false,
+            dismissOnBackPress = !busy,
+        ),
+    ) {
+        val colors = MaterialTheme.colorScheme
+        val lightBackground = colors.surface.luminance() > 0.5f
+        val motion = MaterialTheme.motionScheme
+        val view = LocalView.current
+        LaunchedEffect(view, lightBackground) {
+            val window = (view.parent as? DialogWindowProvider)?.window ?: return@LaunchedEffect
+            window.setDimAmount(0f)
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = lightBackground
+                isAppearanceLightNavigationBars = lightBackground
+            }
+        }
+        val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        val progress = remember { Animatable(0f) }
+        LaunchedEffect(afterClose) {
+            val finish = afterClose
+            if (finish == null) {
+                progress.animateTo(1f, motion.defaultEffectsSpec())
+            } else {
+                focus.clearFocus(force = true)
+                keyboard?.hide()
+                progress.animateTo(0f, motion.fastEffectsSpec())
+                finish()
+            }
+        }
+        Box(
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                alpha = progress.value
+                translationY = (1f - progress.value) * size.height * 0.08f
+            }.background(colors.surface).windowInsetsPadding(WindowInsets.safeDrawing),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
+                CustomCourseForm(
+                    modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+                    courses = courses,
+                    initialWeek = initialWeek,
+                    initialCourse = initialCourse,
+                    busy = busy,
+                    saveError = saveError,
+                    onCancel = { if (!busy) afterClose = onDismiss },
+                    onDelete = onDelete?.let { delete -> { afterClose = { onDismiss(); delete() } } },
+                    onConfirm = { course ->
+                        saving = true
+                        saveError = null
+                        onConfirm(course) { error ->
+                            if (error == null) afterClose = onDismiss
+                            else {
+                                saving = false
+                                saveError = error
+                            }
+                        }
+                    },
+                )
+            }
         }
     }
+}
 
-    ExpressiveFormSheet(
-        sheetState = sheetState,
-        onDismiss = { if (!saving && !closing) onDismiss() },
-        gesturesEnabled = !saving && !closing,
+@Composable
+private fun CourseFormSection(
+    title: String,
+    icon: ImageVector,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
-        CustomCourseForm(
-            courses = courses,
-            initialWeek = initialWeek,
-            initialCourse = initialCourse,
-            busy = saving || closing,
-            saveError = saveError,
-            onDelete = onDelete?.let { delete -> { close { onDismiss(); delete() } } },
-            onConfirm = { course ->
-                saving = true
-                saveError = null
-                onConfirm(course) { error ->
-                    if (error == null) close(onDismiss)
-                    else {
-                        saving = false
-                        saveError = error
-                    }
-                }
-            },
-        )
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(FormInset),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.semantics(mergeDescendants = true) { heading() },
+            ) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
+            }
+            content()
+        }
     }
 }
 
@@ -152,8 +298,16 @@ internal fun CustomCourseForm(
     var weekday by rememberSaveable(initialCourse) {
         mutableIntStateOf(initialCourse?.weekday ?: slot?.weekday ?: LocalDate.now().dayOfWeek.value)
     }
-    var firstSection by rememberSaveable(initialCourse) { mutableIntStateOf(initialCourse?.first ?: slot?.first ?: 1) }
-    var lastSection by rememberSaveable(initialCourse) { mutableIntStateOf(initialCourse?.last ?: slot?.last ?: 2) }
+    val sectionState = key(courseId) {
+        rememberRangeSliderState(
+            (initialCourse?.first ?: slot?.first ?: 1).toFloat(),
+            (initialCourse?.last ?: slot?.last ?: 2).toFloat(),
+            steps = 9,
+            trackRange = 1f..11f,
+        )
+    }
+    val firstSection = sectionState.startValue.roundToInt()
+    val lastSection = sectionState.endValue.roundToInt()
     var selectedBuilding by rememberSaveable(initialCourse) { mutableStateOf(initialBuilding) }
     var roomText by rememberSaveable(initialCourse) {
         mutableStateOf(if (initialBuilding == CustomPlaceOption) "" else initialPlace.removePrefix(initialBuilding).trim())
@@ -208,12 +362,13 @@ internal fun CustomCourseForm(
             modifier = fieldModifier,
         )
     }
+    val custom = selectedBuilding == CustomPlaceOption
+    val roomLabel = if (custom) "自定义地点" else if (compact) "门牌号" else "门牌号（可选）"
     val roomField: @Composable (Modifier) -> Unit = { fieldModifier ->
-        val custom = selectedBuilding == CustomPlaceOption
         CourseEditorTextField(
             value = if (custom) customPlace else roomText,
             onValueChange = { if (custom) customPlace = it else roomText = it },
-            label = if (custom) "自定义地点" else if (compact) "门牌号" else "门牌号（可选）",
+            label = roomLabel,
             placeholder = if (compact) null else if (custom) "如：东坡田径场" else "如：201",
             enabled = !busy,
             compact = compact,
@@ -236,8 +391,21 @@ internal fun CustomCourseForm(
         val spacing = when {
             tight -> 4.dp
             compact -> 8.dp
-            else -> 10.dp
+            else -> 16.dp
         }
+        val roomWidth = if (!compact && !custom) {
+            val measurer = rememberTextMeasurer()
+            val textStyle = MaterialTheme.typography.bodyLarge
+            remember(measurer, textStyle, density, selectedBuilding, roomLabel, maxWidth) {
+                with(density) {
+                    courseRoomWidth(
+                        maxWidth,
+                        measurer.measure(selectedBuilding, textStyle, maxLines = 1).size.width.toDp(),
+                        measurer.measure(roomLabel, textStyle, maxLines = 1).size.width.toDp(),
+                    )
+                }
+            }
+        } else null
         fun submit() {
             val cleanTitle = title.trim()
             if (cleanTitle.isBlank()) {
@@ -265,11 +433,67 @@ internal fun CustomCourseForm(
                 ),
             )
         }
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(spacing),
-        ) {
-            if (!tight) {
+        val sectionPicker: @Composable () -> Unit = {
+            val placement = slot?.let { "${it.week}周 · 周${WeekdayNames[it.weekday - 1]} · " }.orEmpty()
+            val routineLabel = if (previewStaggered) "错峰" else "普通"
+            val sectionSummary = "${placement}第${sections}节 · $timePreview · $routineLabel"
+            Column(verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 6.dp)) {
+                val summary: @Composable (Modifier) -> Unit = { badge ->
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = badge,
+                    ) {
+                        RollingNumberText(
+                            text = sectionSummary,
+                            style = if (compact) MaterialTheme.typography.labelSmallEmphasized.tabular()
+                                else MaterialTheme.typography.labelLargeEmphasized.tabular(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            animateSize = false,
+                            modifier = Modifier.padding(
+                                horizontal = if (compact) 8.dp else 12.dp,
+                                vertical = if (compact) 3.dp else 5.dp,
+                            ),
+                        )
+                    }
+                }
+                if (compact) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("占用节数", style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1)
+                        summary(Modifier.weight(1f, fill = false))
+                    }
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("占用节数", style = MaterialTheme.typography.titleSmallEmphasized,
+                            modifier = Modifier.padding(end = 8.dp))
+                        summary(Modifier)
+                    }
+                }
+                RangeSlider(
+                    state = sectionState,
+                    onValueChange = { range ->
+                        sectionState.startValue = range.start
+                        sectionState.endValue = range.endInclusive
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().systemGestureExclusion(),
+                )
+            }
+        }
+
+        val fields: @Composable () -> Unit = {
+            if (compact && !tight) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -277,7 +501,7 @@ internal fun CustomCourseForm(
                 ) {
                     Text(
                         text = if (initialCourse == null) "添加自定义课程" else "编辑自定义课程",
-                        style = if (compact) MaterialTheme.typography.titleMediumEmphasized else MaterialTheme.typography.headlineSmallEmphasized,
+                        style = MaterialTheme.typography.titleMediumEmphasized,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -319,143 +543,60 @@ internal fun CustomCourseForm(
                     )
                     roomField(Modifier.weight(1f))
                 }
+                sectionPicker()
+                if (!tight) routineSelector(Modifier)
             } else {
-                nameField(Modifier.fillMaxWidth())
-                teacherField(Modifier.fillMaxWidth())
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("上课星期", style = MaterialTheme.typography.titleSmallEmphasized)
-                    ExpressiveConnectedToggleRow(
-                        options = WeekdayNames,
-                        selectedIndex = (weekday - 1).coerceIn(0, WeekdayNames.lastIndex),
-                        onSelect = { idx -> if (!busy) weekday = idx + 1 },
-                        compact = true,
-                    )
+                CourseFormSection("课程信息", Icons.Rounded.School) {
+                    nameField(Modifier.fillMaxWidth())
+                    teacherField(Modifier.fillMaxWidth())
                 }
-            }
-
-            val placement = slot?.let { "${it.week}周 · 周${WeekdayNames[it.weekday - 1]} · " }.orEmpty()
-            val routineLabel = if (previewStaggered) "错峰" else "普通"
-            val sectionSummary = "${placement}第${sections}节 · $timePreview · $routineLabel"
-            if (compact) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "占用节数",
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                            maxLines = 1,
+                CourseFormSection("上课时间", Icons.Rounded.Schedule) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("上课星期", style = MaterialTheme.typography.titleSmallEmphasized)
+                        ExpressiveConnectedToggleRow(
+                            options = WeekdayNames,
+                            selectedIndex = (weekday - 1).coerceIn(0, WeekdayNames.lastIndex),
+                            onSelect = { idx -> if (!busy) weekday = idx + 1 },
+                            compact = true,
                         )
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.weight(1f, fill = false),
-                        ) {
-                            RollingNumberText(
-                                text = sectionSummary,
-                                style = MaterialTheme.typography.labelSmallEmphasized.tabular(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                animateSize = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
                     }
-                    RangeSlider(
-                        value = firstSection.toFloat()..lastSection.toFloat(),
+                    sectionPicker()
+                    CourseEditorTextField(
+                        value = weeksText,
                         onValueChange = {
-                            firstSection = it.start.roundToInt()
-                            lastSection = it.endInclusive.roundToInt()
+                            weeksText = it
+                            validationError = null
                         },
+                        label = "上课周数",
+                        supportingText = "例如 1-8，10，12~16",
                         enabled = !busy,
-                        valueRange = 1f..11f,
-                        steps = 9,
-                        modifier = Modifier.fillMaxWidth().systemGestureExclusion(),
+                        compact = false,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-            } else {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "占用节数",
-                                style = MaterialTheme.typography.titleSmallEmphasized,
-                            )
-                            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                ) {
-                                    RollingNumberText(
-                                        text = "${sections}节 · $timePreview · $routineLabel",
-                                        style = MaterialTheme.typography.labelSmallEmphasized.tabular(),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        animateSize = false,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    )
-                                }
-                            }
+                CourseFormSection("地点与作息", Icons.Rounded.Place) {
+                    val building: @Composable (Modifier) -> Unit = { fieldModifier ->
+                        BuildingSelectorField(selectedBuilding, !busy, false, ::chooseBuilding, fieldModifier)
+                    }
+                    if (roomWidth != null) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(LocationGap)) {
+                            building(Modifier.weight(1f))
+                            roomField(Modifier.width(roomWidth))
                         }
-                        RangeSlider(
-                            value = firstSection.toFloat()..lastSection.toFloat(),
-                            onValueChange = {
-                                firstSection = it.start.roundToInt()
-                                lastSection = it.endInclusive.roundToInt()
-                            },
-                            enabled = !busy,
-                            valueRange = 1f..11f,
-                            steps = 9,
-                            modifier = Modifier.fillMaxWidth().systemGestureExclusion(),
-                        )
+                    } else {
+                        building(Modifier.fillMaxWidth())
+                        roomField(Modifier.fillMaxWidth())
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("作息安排", style = MaterialTheme.typography.titleSmallEmphasized)
+                        routineSelector(Modifier.fillMaxWidth())
                     }
                 }
             }
+        }
 
-            if (!compact) {
-                BuildingSelectorField(
-                    selectedBuilding = selectedBuilding,
-                    enabled = !busy,
-                    compact = false,
-                    onClick = ::chooseBuilding,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                roomField(Modifier.fillMaxWidth())
-            }
-            if (!tight) routineSelector(Modifier)
-            if (!compact) {
-                OutlinedTextField(
-                    shape = MaterialTheme.shapes.extraLarge,
-                    enabled = !busy,
-                    value = weeksText,
-                    onValueChange = {
-                        weeksText = it
-                        validationError = null
-                    },
-                    label = { Text("上课周数") },
-                    placeholder = { Text("如：1~8，10,12-16") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
+        val narrowActions = initialCourse != null && maxWidth < 380.dp * density.fontScale
+        val actions: @Composable () -> Unit = {
             val error = validationError ?: saveError
             if (error != null) {
                 if (compact) {
@@ -506,7 +647,8 @@ internal fun CustomCourseForm(
                         Icon(Icons.Rounded.Check, contentDescription = "添加到课表")
                     }
                 } else {
-                    val actionPadding = if (compact) ButtonDefaults.ContentPadding else ButtonDefaults.MediumContentPadding
+                    val actionPadding = if (compact || narrowActions) ButtonDefaults.ContentPadding
+                        else ButtonDefaults.MediumContentPadding
                     if (initialCourse != null && onDelete != null) {
                         FilledTonalButton(
                             onClick = onDelete,
@@ -519,8 +661,10 @@ internal fun CustomCourseForm(
                             ),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                            androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp))
+                            if (!narrowActions) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                            }
                             Text("删除课程", maxLines = 1)
                         }
                     }
@@ -531,7 +675,68 @@ internal fun CustomCourseForm(
                         contentPadding = actionPadding,
                         modifier = Modifier.weight(1f),
                     ) {
+                        if (!compact && initialCourse == null) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                        }
                         Text(if (initialCourse == null) "添加到课表" else "保存修改", maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        if (compact) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(FormInset),
+                verticalArrangement = Arrangement.spacedBy(spacing),
+            ) {
+                fields()
+                actions()
+            }
+        } else {
+            // Use a single scroll owner. Keep the fields in the same composition
+            // when the IME changes the viewport so text focus survives resizing.
+            val scroll = rememberScrollState()
+            val scrollPage = courseEditorScrollsAsPage(maxHeight, density.fontScale)
+            val barBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+            Column(
+                modifier = Modifier.fillMaxSize().then(
+                    if (scrollPage) Modifier.verticalScroll(scroll)
+                    else Modifier.nestedScroll(barBehavior.nestedScrollConnection),
+                ),
+            ) {
+                TopAppBar(
+                    title = {
+                        Text(
+                            if (initialCourse == null) "添加自定义课程" else "编辑自定义课程",
+                            modifier = Modifier.semantics { heading() },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    navigationIcon = {
+                        if (onCancel != null) {
+                            IconButton(onClick = onCancel, enabled = !busy) {
+                                Icon(Icons.Rounded.Close, contentDescription = "关闭")
+                            }
+                        }
+                    },
+                    windowInsets = WindowInsets(0),
+                    scrollBehavior = if (scrollPage) null else barBehavior,
+                )
+                val viewport = if (scrollPage) Modifier else Modifier.weight(1f).verticalScroll(scroll)
+                Column(
+                    modifier = viewport.fillMaxWidth().padding(FormInset),
+                    verticalArrangement = Arrangement.spacedBy(spacing),
+                ) {
+                    fields()
+                }
+                Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = FormInset, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        actions()
                     }
                 }
             }
@@ -561,7 +766,7 @@ private fun BuildingSelectorField(
     val interactionSource = remember { MutableInteractionSource() }
     Box(modifier = modifier) {
         OutlinedTextField(
-            shape = MaterialTheme.shapes.extraLarge,
+            shape = if (compact) MaterialTheme.shapes.extraLarge else MaterialTheme.shapes.large,
             enabled = enabled,
             readOnly = true,
             value = selectedBuilding,
@@ -586,7 +791,7 @@ private fun BuildingSelectorField(
             modifier = Modifier
                 .matchParentSize()
                 .padding(top = 8.dp)
-                .clip(MaterialTheme.shapes.extraLarge)
+                .clip(if (compact) MaterialTheme.shapes.extraLarge else MaterialTheme.shapes.large)
                 .clickable(
                     enabled = enabled,
                     interactionSource = interactionSource,
@@ -608,9 +813,10 @@ private fun CourseEditorTextField(
     compact: Boolean,
     modifier: Modifier,
     placeholder: String? = null,
+    supportingText: String? = null,
 ) {
     OutlinedTextField(
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = if (compact) MaterialTheme.shapes.extraLarge else MaterialTheme.shapes.large,
         enabled = enabled,
         value = value,
         onValueChange = onValueChange,
@@ -619,6 +825,7 @@ private fun CourseEditorTextField(
             else Text(label)
         },
         placeholder = placeholder?.let { { Text(it) } },
+        supportingText = supportingText?.let { { Text(it) } },
         textStyle = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
         singleLine = true,
         modifier = modifier,

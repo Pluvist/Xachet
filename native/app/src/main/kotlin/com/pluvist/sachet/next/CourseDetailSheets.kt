@@ -448,7 +448,7 @@ internal fun CourseLessonCenteredCard(
     val exam = course.exam
     val interval = remember(course) { course.interval() }
     var selectedRoutine by remember(course) { mutableStateOf(course.routine) }
-    var showEditCustomSheet by remember { mutableStateOf(false) }
+    var showEditCustomEditor by remember { mutableStateOf(false) }
 
     Surface(
         modifier = modifier
@@ -660,7 +660,7 @@ internal fun CourseLessonCenteredCard(
                     ) {
                         if (onUpdateCustomCourse != null) {
                             FilledTonalButton(
-                                onClick = { showEditCustomSheet = true },
+                                onClick = { showEditCustomEditor = true },
                                 shapes = ButtonDefaults.shapes(),
                                 modifier = Modifier.weight(1f),
                             ) {
@@ -690,15 +690,15 @@ internal fun CourseLessonCenteredCard(
         }
     }
 
-    if (showEditCustomSheet && onUpdateCustomCourse != null) {
-        CustomCourseEditorSheet(
+    if (showEditCustomEditor && onUpdateCustomCourse != null) {
+        CustomCourseEditorDialog(
             courses = allCourses,
             initialWeek = course.weeks.minOrNull() ?: 1,
             initialCourse = course,
-            onDismiss = { showEditCustomSheet = false },
+            onDismiss = { showEditCustomEditor = false },
             onDelete = if (onDeleteCustomCourse != null) {
                 {
-                    showEditCustomSheet = false
+                    showEditCustomEditor = false
                     onDeleteCustomCourse()
                 }
             } else {

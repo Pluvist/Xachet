@@ -21,8 +21,8 @@ android {
         applicationId = "com.pluvist.xachet"
         minSdk = if (platformPdfOnly) 35 else 33
         targetSdk = 37
-        versionCode = 62
-        versionName = "0.19.86"
+        versionCode = 63
+        versionName = "0.19.87"
         buildConfigField("boolean", "BENCHMARK_FIXTURES", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -78,7 +78,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -126,6 +125,7 @@ import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
 
 private const val MAX_WEEKS = 60
+internal const val ADD_COURSE_SOURCE = "schedule-add-course"
 private val WeekAxisHeightMinutes =
     maxOf(axisMinute(LessonTimes.end(11, false)), axisMinute(LessonTimes.end(11, true))) + 24f
 internal val WeekdayNames = listOf("一", "二", "三", "四", "五", "六", "日")
@@ -334,7 +334,7 @@ internal fun SchedulePage(
     onRoutineChange: (Course, String) -> Unit,
     onScaleCommit: (Float) -> Unit,
     onRefresh: () -> Unit,
-    onAddCustomCourse: (Course, (String?) -> Unit) -> Unit,
+    onOpenAddCourse: (week: Int, heroKey: String) -> Unit,
     syncNotice: String? = null,
     syncNoticeIsError: Boolean = false,
     onDismissSyncNotice: () -> Unit = {},
@@ -343,7 +343,6 @@ internal fun SchedulePage(
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var savedMode by rememberSaveable { mutableIntStateOf(0) }
     val mode = if (savedMode == 2) 2 else 0
-    var showAddCustomSheet by rememberSaveable { mutableStateOf(false) }
     var openScrollTrigger by remember { mutableIntStateOf(0) }
 
     var scale by remember(savedZoom) { mutableFloatStateOf(savedZoom) }
@@ -385,6 +384,7 @@ internal fun SchedulePage(
     )
     val monthStart = remember(semester) { YearMonth.from(semester) }
     val pullState = rememberPullToRefreshState()
+    val enableDraft = isActive && mode == 0 && LocalHeroTransitionController.current?.hasForegroundSession != true
     val pinchScaleModifier = if (mode == 0) {
         Modifier.pointerInput(savedZoom) {
             awaitEachGesture {
@@ -454,7 +454,10 @@ internal fun SchedulePage(
                             weekPager.animateScrollToPage((currentWeek - 1) / weeksPerPage)
                         }
                     },
-                    onAddCourse = { showAddCustomSheet = true },
+                    onAddCourse = {
+                        val week = (weekPager.currentPage * weeksPerPage + 1).coerceIn(1, MAX_WEEKS)
+                        onOpenAddCourse(week, ADD_COURSE_SOURCE)
+                    },
                 )
                 ExpressiveConnectedToggleRow(
                     options = listOf("周视图", "学期视图"),
@@ -545,7 +548,7 @@ internal fun SchedulePage(
                                             bottomClearance = bottomClearance,
                                             modifier = Modifier.weight(1f),
                                             draftState = draftState,
-                                            enableDraft = isActive && mode == 0 && !showAddCustomSheet,
+                                            enableDraft = enableDraft,
                                             onCourse = onOpenLesson,
                                         )
                                     }
@@ -570,7 +573,7 @@ internal fun SchedulePage(
                                     bottomClearance = bottomClearance,
                                     modifier = Modifier.fillMaxSize(),
                                     draftState = draftState,
-                                    enableDraft = isActive && mode == 0 && !showAddCustomSheet,
+                                    enableDraft = enableDraft,
                                     onCourse = onOpenLesson,
                                 )
                             }
@@ -620,17 +623,6 @@ internal fun SchedulePage(
                 }
             }
         }
-    }
-
-    if (showAddCustomSheet) {
-        val activeWeek = (weekPager.currentPage * weeksPerPage + 1).coerceIn(1, MAX_WEEKS)
-        CustomCourseEditorSheet(
-            courses = courses,
-            initialWeek = activeWeek,
-            initialCourse = null,
-            onDismiss = { showAddCustomSheet = false },
-            onConfirm = onAddCustomCourse,
-        )
     }
 }
 
@@ -806,6 +798,11 @@ private fun ScheduleTopBar(
                 }
                 IconButton(
                     onClick = onAddCourse,
+                    modifier = Modifier.heroFlightSource(
+                        key = ADD_COURSE_SOURCE,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        cornerDp = 24f,
+                    ),
                     shapes = IconButtonDefaults.shapes(),
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "添加自定义课程")
